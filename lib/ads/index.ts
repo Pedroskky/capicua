@@ -1,15 +1,16 @@
 import { gamesFinishedToday, shouldShowInterstitial, type AdMoment, type InterstitialState } from '@/game/ads';
 import { localDateKey } from '@/game/dates';
 import { statsStore } from '@/lib/activity';
-import { STARTIO_APP_ID } from '@/game/config';
+import { ADS_PROVIDER, LEVELPLAY_APP_KEY, STARTIO_APP_ID } from '@/game/config';
 import type { AdDiagnostics, AdTestSlot } from '@/game/adDiagnostics';
 import type { AdsBackend, RewardedKind } from './types';
 import { startioBackend } from './startio';
+import { levelplayBackend } from './levelplay';
 
 export type { AdMoment, RewardedKind, AdDiagnostics, AdTestSlot };
 
-/** Único proveedor: Start.io (ADS_PROVIDER en game/config.ts). */
-const backend: AdsBackend = startioBackend;
+/** Proveedor elegido en game/config.ts (ADS_PROVIDER): LevelPlay activo; Start.io queda guardado y desactivado. */
+const backend: AdsBackend = ADS_PROVIDER === 'levelplay' ? levelplayBackend : startioBackend;
 
 /**
  * Anuncios de prueba en desarrollo y en los APK de prueba (EXPO_PUBLIC_USE_TEST_ADS=1 en los perfiles
@@ -87,7 +88,9 @@ export async function maybeShowInterstitial(moment: AdMoment): Promise<boolean> 
 
 /** Diagnóstico de anuncios (Ajustes → Desarrollo, solo con DEV_MENU). */
 export function getAdDiagnostics(): AdDiagnostics {
-  return { ...backend.diagnostics(), supported: ADS_SUPPORTED, expectedAppId: STARTIO_APP_ID };
+  // El identificador esperado depende del proveedor: App Key de LevelPlay o App ID de Start.io.
+  const expected = ADS_PROVIDER === 'levelplay' ? LEVELPLAY_APP_KEY : STARTIO_APP_ID;
+  return { ...backend.diagnostics(), provider: ADS_PROVIDER, supported: ADS_SUPPORTED, expectedAppId: expected };
 }
 
 /** Solo pruebas: inicia el SDK si hacía falta y carga un anuncio en ese hueco. */

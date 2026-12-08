@@ -252,12 +252,23 @@ export const ELO_K = 32;
 export const ELO_HISTORY = 60;
 export const LEVEL_ELO: Record<AiLevel, number> = { beginner: 800, plaza: 1100, veteran: 1400, master: 1700 };
 
-// --- Fase 4: anuncios (Start.io, como Jaque Épico) -----------------------------------------------------------
+// --- Fase 4: anuncios (Unity LevelPlay; Start.io queda guardado y desactivado) --------------------------------
 
-export type AdsProviderId = 'startio';
-/** Único proveedor de anuncios. */
-export const ADS_PROVIDER: AdsProviderId = 'startio';
-/** App ID de Capicúa en el panel de Start.io. También en app.json (plugin de startio-ads); lo vigila game/startioAppId.test.ts. */
+export type AdsProviderId = 'startio' | 'levelplay';
+/** Proveedor activo de anuncios (lib/ads/index.ts elige el backend según este valor). */
+export const ADS_PROVIDER: AdsProviderId = 'levelplay';
+/**
+ * App Key de Unity LevelPlay de Capicúa (panel de LevelPlay → Apps → Capicúa → Settings).
+ * Cuando se cree la app de Capicúa en el panel, va aquí Y en app.json añadiendo el plugin
+ * "./modules/levelplay-ads/app.plugin.js": el plugin lo escribe en el AndroidManifest y el
+ * diagnóstico delata si difieren. Mientras esté vacío el juego funciona igual pero no hay anuncios.
+ */
+export const LEVELPLAY_APP_KEY = '';
+/** Ad Unit ID del intersticial en el panel de LevelPlay (Setup → Ad Units). Vacío = no carga ningún intersticial y el diagnóstico lo indica. */
+export const LEVELPLAY_INTERSTITIAL_AD_UNIT = '';
+/** Ad Unit ID del vídeo con recompensa en el panel de LevelPlay. Vacío = no se puede ver ningún vídeo y el diagnóstico lo indica. */
+export const LEVELPLAY_REWARDED_AD_UNIT = '';
+/** Start.io (proveedor anterior, desactivado): App ID de Capicúa. También en app.json (plugin de startio-ads); lo vigila game/startioAppId.test.ts. */
 export const STARTIO_APP_ID = '210753000';
 /** Si un anuncio no carga (sin conexión o sin relleno), se vuelve a pedir a los N segundos. */
 export const ADS_RETRY_SECONDS = 30;
