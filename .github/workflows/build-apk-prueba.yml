@@ -1,0 +1,65 @@
+name: Compilar APK de prueba
+
+# Manual (workflow_dispatch) y también automático en cada push a main,
+# para tener siempre un APK de prueba fresco. El AAB de producción sigue siendo solo manual.
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  apk-prueba:
+    runs-on: ubuntu-latest
+    env:
+      EXPO_PUBLIC_USE_TEST_ADS: '1'
+      EXPO_PUBLIC_DEV_MENU: '1'
+
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Generar proyecto Android (expo prebuild)
+        run: npx expo prebuild --platform android --no-install
+
+      - name: Crear keystore efímero de prueba
+        run: |
+          keytool -genkeypair -v \
+            -keystore capicua-test.keystore \
+            -alias capicuatest \
+            -storepass capicuatest123 \
+            -keypass capicuatest123 \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Capicua Test, OU=Dev, O=Pedroskky, C=VE"
+
+      - name: Compilar APK firmado
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/capicua-test.keystore" \
+            -Pandroid.injected.signing.store.password=capicuatest123 \
+            -Pandroid.injected.signing.key.alias=capicuatest \
+            -Pandroid.injected.signing.key.password=capicuatest123
+
+      - name: Subir APK como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: capicua-apk-prueba
+          path: android/app/build/outputs/apk/release/app-release.apk
