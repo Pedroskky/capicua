@@ -3,7 +3,7 @@
     "name": "Capicúa",
     "slug": "capicua",
     "owner": "pedroskky2626s-team",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "capicua",
@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.pedroskky.capicua",
-      "versionCode": 100,
+      "versionCode": 101,
       "blockedPermissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO"
