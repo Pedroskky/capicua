@@ -258,16 +258,15 @@ export type AdsProviderId = 'startio' | 'levelplay';
 /** Proveedor activo de anuncios (lib/ads/index.ts elige el backend según este valor). */
 export const ADS_PROVIDER: AdsProviderId = 'levelplay';
 /**
- * App Key de Unity LevelPlay de Capicúa (panel de LevelPlay → Apps → Capicúa → Settings).
- * Cuando se cree la app de Capicúa en el panel, va aquí Y en app.json añadiendo el plugin
- * "./modules/levelplay-ads/app.plugin.js": el plugin lo escribe en el AndroidManifest y el
- * diagnóstico delata si difieren. Mientras esté vacío el juego funciona igual pero no hay anuncios.
+ * App Key de Unity LevelPlay de Capicúa (panel de LevelPlay → Apps → Capicua Dominoes → Settings).
+ * Va aquí Y en app.json (plugin "./modules/levelplay-ads/app.plugin.js"): el plugin lo escribe
+ * en el AndroidManifest y el diagnóstico delata si difieren.
  */
-export const LEVELPLAY_APP_KEY = '';
+export const LEVELPLAY_APP_KEY = '2a5d0515d';
 /** Ad Unit ID del intersticial en el panel de LevelPlay (Setup → Ad Units). Vacío = no carga ningún intersticial y el diagnóstico lo indica. */
-export const LEVELPLAY_INTERSTITIAL_AD_UNIT = '';
+export const LEVELPLAY_INTERSTITIAL_AD_UNIT = 've93ocjeikmos8wm';
 /** Ad Unit ID del vídeo con recompensa en el panel de LevelPlay. Vacío = no se puede ver ningún vídeo y el diagnóstico lo indica. */
-export const LEVELPLAY_REWARDED_AD_UNIT = '';
+export const LEVELPLAY_REWARDED_AD_UNIT = '8bd7qcbnj9u2i7mo';
 /** Start.io (proveedor anterior, desactivado): App ID de Capicúa. También en app.json (plugin de startio-ads); lo vigila game/startioAppId.test.ts. */
 export const STARTIO_APP_ID = '210753000';
 /** Si un anuncio no carga (sin conexión o sin relleno), se vuelve a pedir a los N segundos. */

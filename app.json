@@ -58,6 +58,12 @@
         {
           "appId": "210753000"
         }
+      ],
+      [
+        "./modules/levelplay-ads/app.plugin.js",
+        {
+          "appKey": "2a5d0515d"
+        }
       ]
     ],
     "experiments": {
