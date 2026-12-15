@@ -12,6 +12,7 @@ import { useFrameworkReady } from '@/hooks/useFrameworkReady';
 import { useSettings } from '@/hooks/useSettings';
 import { setLanguagePreference } from '@/lib/i18n';
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary';
+import { OnlineProvider } from '@/components/online/OnlineProvider';
 import { LastCrashNotice } from '@/components/ui/LastCrashNotice';
 import { AdConsentModal } from '@/components/ui/AdConsentModal';
 import { ADS_SUPPORTED, initAds } from '@/lib/ads';
@@ -73,6 +74,7 @@ function AppShell() {
 
   return (
     <>
+    <OnlineProvider>
     <Stack
       key={settings.language}
       screenOptions={{ headerShown: false, contentStyle: { backgroundColor: COLORS.background }, animation: 'fade' }}
@@ -83,7 +85,10 @@ function AppShell() {
       <Stack.Screen name="settings" />
       <Stack.Screen name="tutorial" options={{ gestureEnabled: false }} />
       <Stack.Screen name="+not-found" />
+      <Stack.Screen name="online" options={{ gestureEnabled: false }} />
+      <Stack.Screen name="online-game" options={{ gestureEnabled: false }} />
     </Stack>
+    </OnlineProvider>
     <AdConsentModal visible={askConsent} onChoose={chooseConsent} />
     </>
   );
