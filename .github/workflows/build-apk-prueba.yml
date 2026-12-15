@@ -14,6 +14,9 @@ jobs:
     env:
       EXPO_PUBLIC_USE_TEST_ADS: '1'
       EXPO_PUBLIC_DEV_MENU: '1'
+      # Multijugador online (Supabase). Se incrustan en el bundle al compilar.
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
 
     steps:
       - name: Descargar el código
