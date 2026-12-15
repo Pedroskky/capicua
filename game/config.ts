@@ -290,3 +290,31 @@ export const SHARE_IMAGE = {
   lineSize: 58,
   footerSize: 76,
 } as const;
+
+// --- Fase 5: multijugador online (por turnos, sala en Supabase) ------------------------------------------------
+
+/** Números del online: sala en una fila de Postgres, jugadas por Realtime y la IA rellenando asientos. */
+export const ONLINE = {
+  /** Caracteres del código para invitar (hex sin caracteres ambiguos). */
+  codeLength: 5,
+  /** Partida rápida: antes de llenar la sala con la máquina se espera a ver si llega alguien. */
+  quickWaitMs: 20000,
+  /** El anfitrión abre la siguiente mano tras mostrar el resumen. */
+  nextHandDelayMs: 4500,
+  /** Sin presencia del anfitrión durante tanto tiempo, el siguiente humano toma la sala. */
+  hostTimeoutMs: 12000,
+  /** Cada cuánto el anfitrión avisa que sigue en la sala. */
+  heartbeatMs: 15000,
+  /** Las salas que llevan así de quietas no aparecen en la partida rápida. */
+  roomTtlMinutes: 30,
+  /** Espera máxima de la confirmación de una jugada antes de rearma el estado. */
+  moveReplyMs: 8000,
+  /** Cuánto se espera a la red antes de rendirse al entrar. */
+  connectTimeoutMs: 12000,
+  /** Humano remoto que tiene que pasar y no pasa: el anfitrión pasa por él. */
+  remotePassMs: 12000,
+  /** Humano remoto AFK con jugadas posibles: el anfitrión juega por él (como la máquina, para que la mesa no muera). */
+  remotePlayMs: 30000,
+  /** Eventos que puede mandar un cliente por segundo (el Realtime cobra por evento). */
+  eventsPerSecond: 15,
+} as const;
