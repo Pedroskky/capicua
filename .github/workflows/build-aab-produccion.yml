@@ -6,6 +6,12 @@ on:
 jobs:
   aab-produccion:
     runs-on: ubuntu-latest
+    # Multijugador online (Supabase). Estas variables se incrustan en el bundle al compilar.
+    # Si los secrets no existen, compila igual con el online deshabilitado.
+    env:
+      EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
+      EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
+
     steps:
       - uses: actions/checkout@v4
 
