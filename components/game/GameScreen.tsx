@@ -1,12 +1,14 @@
 // Pantalla de la partida: lleva el turno (tú tocas una ficha, la máquina piensa con su nivel y su velocidad), robar
 // del pozo (mano a mano), pasar el teléfono (dos en el teléfono), pista, contador de fichas, «Revisar la mano», los
 // avisos («¡Paso!», «¡Capicúa!», «¡Tranca!», «¡Zapatero!»), el sonido y el guardado (tras cada jugada y al ir al fondo).
+// En online (fase 5): la partida la lleva el contexto de la sala (el anfitrión aplica y retransmite; los demás
+// piden y esperan el eco), sin economía ni pistas, con revancha y salida limpia de la mesa.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, { FadeOut, ZoomIn } from 'react-native-reanimated';
-import { Clapperboard, Lightbulb, X } from 'lucide-react-native';
+import { Clapperboard, Lightbulb, RefreshCw, X } from 'lucide-react-native';
 import { canHintByAd, hintsLeft } from '@/game/ads';
 import { showRewarded } from '@/lib/ads';
 import { useRewardedReady } from '@/hooks/useRewardedAd';
@@ -37,6 +39,7 @@ import type { ActivityReport } from '@/game/activity';
 import { PHRASE_PLAY_CHANCE, PHRASES_PER_MOMENT, type PhraseMoment } from '@/game/config';
 import { setTileSkin } from '@/components/art/tiles';
 import { Confetti } from '@/components/art/Confetti';
+import { useOnline } from '@/components/online/OnlineProvider';
 import { recordActivity } from '@/lib/activity';
 import { progressStore } from '@/lib/progress';
 import { setLastMatchReport } from '@/lib/lastReport';
@@ -70,8 +73,15 @@ export default function GameScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { settings } = useSettings();
+  const online = useOnline();
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
-  const [match, setMatch] = useState<MatchState>(initialMatch);
+  // La partida online la lleva el contexto (el log de la sala); la local, el guardado del teléfono.
+  const onlineStartMatch = online.enabled && online.match ? online.match : null;
+  const [match, setMatch] = useState<MatchState>(() => onlineStartMatch ?? initialMatch());
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+  const onlineActiveRef = useRef(false);
+  onlineActiveRef.current = Boolean(online.enabled && online.room && online.mySeat !== null);
   // Diseños equipados en la tienda (la ruta ya cargó el progreso antes de montar esta pantalla).
   const [equipped] = useState(() => {
     const e = progressStore.current()?.equipped ?? { tiles: 'ivory' as const, table: 'felt' as const, phrases: 'basic' as const };
@@ -79,12 +89,29 @@ export default function GameScreen() {
     return e;
   });
   const rivalId = match.tournament !== null ? rival(match.tournament).id : null;
-  const nameOf = useCallback((seat: number) => playerName(seat, match.mode, rivalId), [match.mode, rivalId]);
+  const nameOf = useCallback(
+    (seat: number) => {
+      const op = onlineRef.current;
+      if (op.enabled && op.room) {
+        const s = op.room.seats.find((x) => x.seat === seat);
+        if (s?.kind === 'human') return seat === op.mySeat ? t('players.you') : s.name || t('online.defaultName');
+        return playerName(seat, 'partners');
+      }
+      return playerName(seat, match.mode, rivalId);
+    },
+    [match.mode, rivalId],
+  );
+  /** ¿El asiento lo lleva una persona? (offline: tú y, en dos en el teléfono, el 1; online: los sentados). */
+  const seatIsHuman = useCallback((seat: number) => {
+    const op = onlineRef.current;
+    if (op.enabled && op.room) return op.room.seats.some((s) => s.kind === 'human' && s.seat === seat);
+    return isHumanSeat(live.current.match, seat);
+  }, []);
   const [handReport, setHandReport] = useState<ActivityReport | null>(null);
   const players = match.hand.hands.length;
   const hotseat = match.mode === 'hotseat';
-  /** Quién mira la pantalla (su mano va abajo). En dos en el teléfono cambia con cada turno. */
-  const [viewer, setViewer] = useState(() => (hotseat ? match.hand.turn : 0));
+  /** Quién mira la pantalla (su mano va abajo). En dos en el teléfono cambia con cada turno. En online, mi asiento. */
+  const [viewer, setViewer] = useState(() => (hotseat ? match.hand.turn : (onlineStartMatch && online.mySeat !== null ? online.mySeat : 0)));
   /** Mano oculta mientras se pasa el teléfono. */
   const [covered, setCovered] = useState(() => hotseat && !match.hand.result);
   const [pending, setPending] = useState<TileId | null>(null);
@@ -96,6 +123,11 @@ export default function GameScreen() {
 
   const live = useRef({ match, settings });
   live.current = { match, settings };
+
+  // La partida online llega por la red: el estado local siempre sigue al del contexto.
+  useEffect(() => {
+    if (online.match && onlineActiveRef.current) setMatch(online.match);
+  }, [online.match]);
 
   // Partida forzada desde el menú de desarrollo: la pista marca la jugada que provoca el tranque o la capicúa.
   useEffect(() => {
@@ -129,13 +161,14 @@ export default function GameScreen() {
     if (live.current.settings.vibration) vibrate(pattern);
   }, []);
 
-  // Guardado: tras cada cambio y al mandar la app al fondo.
+  // Guardado: tras cada cambio y al mandar la app al fondo (en online la partida vive en la sala).
   useEffect(() => {
+    if (onlineActiveRef.current) return;
     matchStore.save(toSavedMatch(match)).catch(() => undefined);
   }, [match]);
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') matchStore.save(toSavedMatch(live.current.match)).catch(() => undefined);
+      if (state !== 'active' && !onlineActiveRef.current) matchStore.save(toSavedMatch(live.current.match)).catch(() => undefined);
       if (live.current.settings.music) music.current?.setPlaying(state === 'active');
     });
     return () => sub.remove();
@@ -160,10 +193,21 @@ export default function GameScreen() {
     );
   }, []);
 
-  /** Frase de Carmen (tu compañera, asiento 2) con el paquete equipado. */
+  // Bocadillos («¡Paso!», «¡Robo!») de las jugadas que llegan por la red.
+  const lastRemoteSeq = useRef(-1);
+  useEffect(() => {
+    const call = online.remoteCall;
+    if (call && call.seq !== lastRemoteSeq.current) {
+      lastRemoteSeq.current = call.seq;
+      showBubble(call.seat, t(call.kind === 'pass' ? 'call.pass' : 'call.draw'));
+    }
+  }, [online.remoteCall, showBubble]);
+
+  /** Frase de Carmen (tu compañera, asiento 2) con el paquete equipado. En online no habla: cada teléfono tendría su frase. */
   const carmenSays = useCallback(
     (moment: PhraseMoment) => {
       const current = live.current.match;
+      if (onlineRef.current.enabled && onlineRef.current.room) return false;
       if (current.mode !== 'partners') return false;
       if (moment === 'play' && Math.random() > PHRASE_PLAY_CHANCE) return false;
       const n = Math.floor(Math.random() * PHRASES_PER_MOMENT[moment]);
@@ -173,8 +217,10 @@ export default function GameScreen() {
     [equipped.phrases, showBubble],
   );
 
-  /** Apunta la mano (y la partida, si terminó) una sola vez: monedas, retos, racha, ELO, estadísticas y logros. */
+  /** Apunta la mano (y la partida, si terminó) una sola vez: monedas, retos, racha, ELO, estadísticas y logros.
+   *  En online no se apunta nada: dos teléfonos no pueden farmear la economía. */
   const recordEnd = useCallback((next: MatchState): MatchState => {
+    if (onlineRef.current.enabled && onlineRef.current.room) return next;
     if (!next.hand.result || next.recordedHands >= next.hand.number) return next;
     const marked: MatchState = { ...next, recordedHands: next.hand.number, recordedMatch: next.winnerTeam !== null || next.recordedMatch };
     const hEvent = handEvent(next);
@@ -196,6 +242,18 @@ export default function GameScreen() {
       const seat = current.hand.turn;
       setPending(null);
       setHint(null);
+      // Online: el anfitrión aplica y retransmite; los demás piden la jugada y esperan el eco.
+      const op = onlineRef.current;
+      if (op.enabled && op.room) {
+        const isMine = seat === op.mySeat;
+        const hostAi = op.isHost && !op.room.seats.some((s) => s.kind === 'human' && s.seat === seat);
+        if (isMine || hostAi) {
+          if (!move && canDraw(current)) play('clac');
+          if (!move && !canDraw(current)) play('pass');
+          op.sendMove(move);
+        }
+        return;
+      }
       try {
         if (move) {
           const next = playMove(current, move);
@@ -229,7 +287,9 @@ export default function GameScreen() {
     return () => clearTimeout(timer);
   }, [hotseat, handOver, turn, viewer]);
 
-  // Quién juega ahora: la máquina tras pensar, tú pasas solo si no puedes jugar ni robar, y al final de la mano los avisos.
+  // Quién juega ahora: la máquina tras pensar (online: solo el anfitrión la mueve), tú pasas solo si no puedes
+  // jugar ni robar, y al final de la mano los avisos. En online, si la partida se ganó, el resumen lo lleva el
+  // aviso final de la sala (no el resumen de mano).
   useEffect(() => {
     const hand = match.hand;
     const timers: ReturnType<typeof setTimeout>[] = [];
@@ -254,19 +314,19 @@ export default function GameScreen() {
       timers.push(
         setTimeout(() => {
           setBanner(null);
-          setShowSummary(true);
+          if (!(onlineActiveRef.current && match.winnerTeam !== null)) setShowSummary(true);
         }, at),
       );
-    } else if (!isHumanSeat(match, hand.turn)) {
+    } else if (!seatIsHuman(hand.turn) && (!onlineActiveRef.current || onlineRef.current.isHost)) {
       const delay = AI_DELAY_MS[settings.aiSpeed] * (canDraw(match) ? 0.5 : 1);
       timers.push(setTimeout(() => doMove(chooseMove(aiView(match, hand.turn, aiLevelFor(match, hand.turn)))), delay));
     } else if (hand.turn === viewer && !covered && mustPass(match)) {
       timers.push(setTimeout(() => doMove(null), TIMING.humanAutoPassMs));
     }
     return () => timers.forEach(clearTimeout);
-  }, [match, showSummary, reviewing, settings.aiSpeed, doMove, play, buzz, viewer, covered]);
+  }, [match, showSummary, reviewing, settings.aiSpeed, doMove, play, buzz, viewer, covered, seatIsHuman]);
 
-  const myTurn = !match.hand.result && !covered && match.hand.turn === viewer && isHumanSeat(match, viewer);
+  const myTurn = !match.hand.result && !covered && match.hand.turn === viewer && seatIsHuman(viewer);
   const playable = useMemo(() => (myTurn ? new Set(legalMoves(match, viewer).map((m) => m.tile)) : null), [match, myTurn, viewer]);
   const drawable = myTurn && canDraw(match);
 
@@ -312,6 +372,7 @@ export default function GameScreen() {
     buzz('tap');
   };
   const askHint = () => {
+    if (onlineActiveRef.current) return; // En online no hay pistas: no se juega contra la máquina.
     if (hintsRemaining > 0) {
       setMatch((m) => ({ ...m, hintsUsed: m.hintsUsed + 1 }));
       showHint();
@@ -332,6 +393,11 @@ export default function GameScreen() {
   }, [play]);
 
   const nextHand = () => {
+    if (onlineActiveRef.current) {
+      // En online el anfitrión abre la mano (y hay apertura automática); los demás esperan el evento.
+      if (match.winnerTeam === null && onlineRef.current.isHost) onlineRef.current.sendNextHand();
+      return;
+    }
     if (match.winnerTeam !== null) {
       router.replace('/result');
       return;
@@ -379,6 +445,7 @@ export default function GameScreen() {
     status = match.hand.opening !== null && match.hand.number === 1 ? t('game.opening', { name: starterName }) : t('game.openingAny', { name: starterName });
     if (myTurn) status = `${status} · ${t('game.yourTurn')}`;
   } else if (match.hand.result) status = '';
+  else if (myTurn && onlineRef.current.awaitingReply) status = t('online.waitingMove');
   else status = myTurn ? t('game.yourTurn') : t('game.waiting', { name: nameOf(match.hand.turn) });
 
   return (
@@ -436,7 +503,7 @@ export default function GameScreen() {
             <View style={[styles.statusRow, { top: regions.fanTop - 34 }]} pointerEvents="box-none">
               <Text style={[styles.status, myTurn && styles.statusMine]}>{status}</Text>
               {bubbles[viewer] && <Text style={styles.myPass}>{bubbles[viewer]}</Text>}
-              {myTurn && !drawable && (playable?.size ?? 0) > 0 && (hintsRemaining > 0 || hintVideoReady) && (
+              {myTurn && !onlineActiveRef.current && !drawable && (playable?.size ?? 0) > 0 && (hintsRemaining > 0 || hintVideoReady) && (
                 <Pressable accessibilityRole="button" accessibilityLabel={t('game.hint')} onPress={askHint} style={({ pressed }) => [styles.hint, pressed && styles.pressed]}>
                   {hintsRemaining > 0 ? <Lightbulb size={16} color={COLORS.accentText} strokeWidth={2.4} /> : <Clapperboard size={16} color={COLORS.accentText} strokeWidth={2.4} />}
                   <Text style={styles.hintText}>{hintsRemaining > 0 ? t('game.hintsLeft', { n: hintsRemaining }) : t('ads.hintVideo')}</Text>
@@ -469,7 +536,14 @@ export default function GameScreen() {
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t('game.exit')}
-          onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+          onPress={() => {
+            if (onlineActiveRef.current) {
+              onlineRef.current.leave().catch(() => undefined);
+              router.replace('/');
+              return;
+            }
+            router.canGoBack() ? router.back() : router.replace('/');
+          }}
           style={({ pressed }) => [styles.exit, pressed && styles.pressed]}
         >
           <X size={20} color={COLORS.text} strokeWidth={2.4} />
@@ -534,12 +608,39 @@ export default function GameScreen() {
         <HandSummary
           match={match}
           report={handReport}
+          nextLabel={onlineActiveRef.current && !onlineRef.current.isHost ? t('online.waitingHand') : undefined}
           onNext={nextHand}
           onReview={() => {
             setShowSummary(false);
             setReviewing(true);
           }}
         />
+      )}
+
+      {onlineActiveRef.current && match.winnerTeam !== null && (
+        <View style={styles.onlineOver}>
+          <Text style={[styles.overTitle, shadowText]}>
+            {teamOf(onlineRef.current.mySeat ?? 0, 4) === match.winnerTeam ? t('online.won') : t('online.lost')}
+          </Text>
+          {match.zapatero && (
+            <Text style={styles.overHint}>
+              {teamOf(onlineRef.current.mySeat ?? 0, 4) === match.winnerTeam ? t('result.zapatero') : t('result.zapateroThem')}
+            </Text>
+          )}
+          {onlineRef.current.isHost ? (
+            <ActionButton label={t('online.rematch')} icon={RefreshCw} onPress={() => onlineRef.current.rematch().catch(() => undefined)} />
+          ) : (
+            <Text style={styles.overHint}>{t('online.waitingRematch')}</Text>
+          )}
+          <ActionButton
+            label={t('online.exitRoom')}
+            variant="secondary"
+            onPress={() => {
+              onlineRef.current.leave().catch(() => undefined);
+              router.replace('/');
+            }}
+          />
+        </View>
       )}
     </View>
   );
@@ -774,6 +875,30 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.title,
     fontSize: 54,
     color: COLORS.accent,
+    textAlign: 'center',
+  },
+  onlineOver: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(6, 22, 15, 0.94)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 18,
+    padding: 24,
+  },
+  overTitle: {
+    fontFamily: FONTS.title,
+    fontSize: 44,
+    color: COLORS.accent,
+    textAlign: 'center',
+  },
+  overHint: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: COLORS.textMuted,
     textAlign: 'center',
   },
 });

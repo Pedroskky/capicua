@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { CheckCircle2, Flame, Play, Smartphone, User, Users } from 'lucide-react-native';
+import { CheckCircle2, Flame, Globe, Play, Smartphone, User, Users } from 'lucide-react-native';
 import { COLORS } from '@/game/config';
 import { isComplete } from '@/game/challenges';
 import { localDateKey } from '@/game/dates';
@@ -107,6 +107,9 @@ export default function PlayTab() {
           <Text style={styles.modeHint}>{t('home.singleHint')}</Text>
           <ActionButton label={t('home.hotseat')} icon={Smartphone} variant="secondary" onPress={() => newGame('hotseat')} />
           <Text style={styles.modeHint}>{t('home.hotseatHint')}</Text>
+          <Text style={styles.section}>{t('home.onlineTitle')}</Text>
+          <ActionButton label={t('online.title')} icon={Globe} variant="secondary" onPress={() => router.push('/online')} />
+          <Text style={styles.modeHint}>{t('home.onlineHint')}</Text>
           <Text style={styles.level}>{t('home.levelLine', { level: levelName(settings.aiLevel) })}</Text>
         </View>
 

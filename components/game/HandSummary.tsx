@@ -19,6 +19,8 @@ interface HandSummaryProps {
   onReview: () => void;
   /** Monedas y retos que dio esta mano (null mientras se apunta o si no cuenta). */
   report?: ActivityReport | null;
+  /** Texto alternativo del botón (en online, quien no es anfitrión espera). */
+  nextLabel?: string;
 }
 
 /** Líneas de monedas, retos completados y logros nuevos de un informe (también para el resultado). */
@@ -57,7 +59,7 @@ function winsLine(match: MatchState, team: 0 | 1): string {
   return t('hand.winsPlayer', { name: teamName(team, match.mode) });
 }
 
-export function HandSummary({ match, onNext, onReview, report }: HandSummaryProps) {
+export function HandSummary({ match, onNext, onReview, report, nextLabel }: HandSummaryProps) {
   const insets = useSafeAreaInsets();
   const mode = match.mode;
   const rivalId = match.tournament !== null ? rival(match.tournament).id : null;
@@ -126,7 +128,7 @@ export function HandSummary({ match, onNext, onReview, report }: HandSummaryProp
           <Text style={styles.target}>{t('game.target', { n: match.rules.targetScore })}</Text>
 
           <View style={styles.button}>
-            <ActionButton label={finished ? t('hand.seeResult') : t('hand.next')} onPress={onNext} />
+            <ActionButton label={nextLabel ?? (finished ? t('hand.seeResult') : t('hand.next'))} onPress={onNext} />
             <ActionButton label={t('hand.review')} variant="secondary" onPress={onReview} />
             {result.capicua && (mode === 'hotseat' || result.winnerTeam === 0) && <ShareButton card={matchShareCard('capicua', match)} />}
           </View>
