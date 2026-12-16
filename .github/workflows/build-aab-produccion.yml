@@ -27,7 +27,7 @@ jobs:
       # (la anon key es la clave pública de la app; los datos los protege el RLS de Supabase).
       - name: Generar configuración del online
         run: |
-          URL="https://bmjcnjojwhysjocfnhn.supabase.co"
+          URL="https://bmjcnjojwhysyjocfnhn.supabase.co"
           KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJtamNuam9qd2h5c3lqb2NmbmhuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczMzQzMTQsImV4cCI6MjExMjkxMDMxNH0.oUbn792NWRB5DXM9YSuluhEIwMZalv2UkWz4PiL6_1I"
           if [ "${#KEY}" -lt 100 ]; then
             echo "CLAVE DEMASIADO CORTA: algo rompió la línea KEY= de este paso"
@@ -65,7 +65,7 @@ jobs:
           echo "Bundle: $BUNDLE"
           URL_OK="NO"
           KEY_OK="NO"
-          if [ -n "$BUNDLE" ] && grep -qa "bmjcnjojwhysjocfnhn" "$BUNDLE"; then URL_OK="SI"; fi
+          if [ -n "$BUNDLE" ] && grep -qa "bmjcnjojwhysyjocfnhn" "$BUNDLE"; then URL_OK="SI"; fi
           if [ -n "$BUNDLE" ] && grep -qa "oUbn792NWRB5DXM9YSuluhEIwMZalv2UkWz4" "$BUNDLE"; then KEY_OK="SI"; fi
           echo "URL_INCORPORADA=$URL_OK"
           echo "KEY_INCORPORADA=$KEY_OK"
