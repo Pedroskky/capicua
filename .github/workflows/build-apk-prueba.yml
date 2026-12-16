@@ -38,6 +38,22 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
+      # Diagnóstico: imprime LONGITUDES (no valores) para saber si los secrets se resuelven.
+      # Esperado: URL=38 y KEY=100+ (si sale 0, el secret no se está leyendo).
+      - name: Diagnóstico del online
+        run: |
+          echo "EXPO_PUBLIC_SUPABASE_URL longitud: ${#EXPO_PUBLIC_SUPABASE_URL}"
+          echo "EXPO_PUBLIC_SUPABASE_ANON_KEY longitud: ${#EXPO_PUBLIC_SUPABASE_ANON_KEY}"
+
+      # Expo carga automáticamente un archivo .env del proyecto al crear el bundle
+      # (es el mismo mecanismo que usa EAS Build). Este método no depende de que
+      # las variables lleguen por el entorno de gradle.
+      - name: Escribir .env del online
+        run: |
+          printf 'EXPO_PUBLIC_SUPABASE_URL=%s\n' "$EXPO_PUBLIC_SUPABASE_URL" > .env
+          printf 'EXPO_PUBLIC_SUPABASE_ANON_KEY=%s\n' "$EXPO_PUBLIC_SUPABASE_ANON_KEY" >> .env
+          wc -c .env
+
       - name: Generar proyecto Android (expo prebuild)
         run: npx expo prebuild --platform android --no-install
 
@@ -60,6 +76,17 @@ jobs:
             -Pandroid.injected.signing.store.password=capicuatest123 \
             -Pandroid.injected.signing.key.alias=capicuatest \
             -Pandroid.injected.signing.key.password=capicuatest123
+
+      # Comprueba el bytecode final: si la URL de Supabase está dentro, el botón online funciona.
+      - name: Verificar online incrustado
+        run: |
+          BUNDLE=$(find android/app/build \( -name "*.hbc" -o -name "index.android.bundle" \) -type f | head -1)
+          echo "Bundle: $BUNDLE"
+          if [ -n "$BUNDLE" ] && grep -qa "bmjcnjojwhysjocfnhn" "$BUNDLE"; then
+            echo "ONLINE_INCORPORADO=SI"
+          else
+            echo "ONLINE_INCORPORADO=NO"
+          fi
 
       - name: Subir APK como artefacto
         uses: actions/upload-artifact@v4
