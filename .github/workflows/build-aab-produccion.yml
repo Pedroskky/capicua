@@ -6,8 +6,7 @@ on:
 jobs:
   aab-produccion:
     runs-on: ubuntu-latest
-    # Multijugador online (Supabase). Estas variables se incrustan en el bundle al compilar.
-    # Si los secrets no existen, compila igual con el online deshabilitado.
+    # Multijugador online (Supabase): se usan en el paso "Generar configuración del online".
     env:
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
@@ -28,12 +27,26 @@ jobs:
 
       - run: npm ci
 
-      # Expo carga automáticamente un archivo .env del proyecto al crear el bundle.
-      - name: Escribir .env del online
+      # Diagnóstico informativo: longitudes de los secrets (si salen 0, el generador usa el respaldo).
+      - name: Diagnóstico del online
         run: |
-          printf 'EXPO_PUBLIC_SUPABASE_URL=%s\n' "$EXPO_PUBLIC_SUPABASE_URL" > .env
-          printf 'EXPO_PUBLIC_SUPABASE_ANON_KEY=%s\n' "$EXPO_PUBLIC_SUPABASE_ANON_KEY" >> .env
-          wc -c .env
+          echo "EXPO_PUBLIC_SUPABASE_URL longitud: ${#EXPO_PUBLIC_SUPABASE_URL}"
+          echo "EXPO_PUBLIC_SUPABASE_ANON_KEY longitud: ${#EXPO_PUBLIC_SUPABASE_ANON_KEY}"
+
+      # Los valores van como CÓDIGO en lib/online-build-config.ts (el bundler de Android no
+      # recibe variables por el entorno). Usa los secrets si se resuelven; si no, el respaldo.
+      - name: Generar configuración del online
+        run: |
+          URL="${EXPO_PUBLIC_SUPABASE_URL:-https://bmjcnjojwhysjocfnhn.supabase.co}"
+          KEY="${EXPO_PUBLIC_SUPABASE_ANON_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJtamNuam9qd2h5c3lqb2NmbmhuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczMzQzMTQsImV4cCI6MjExMjkxMDMxNH0.oUbn792NWRB5DXM9YSuluhEIwMZalv2UkWz4PiL6_1I}"
+          if [ "$KEY" = "PEGA_AQUI_TU_CLAVE_ANON_DE_SUPABASE" ]; then
+            echo "FALTA LA CLAVE ANON: edita este workflow y pega tu clave en la línea KEY=..."
+            exit 1
+          fi
+          printf '// Generado por GitHub Actions durante este build. No editar a mano.\n' > lib/online-build-config.ts
+          printf "export const BUILD_SUPABASE_URL = '%s';\n" "$URL" >> lib/online-build-config.ts
+          printf "export const BUILD_SUPABASE_ANON_KEY = '%s';\n" "$KEY" >> lib/online-build-config.ts
+          echo "Config generada: URL=${#URL} chars, KEY=${#KEY} chars"
 
       - run: npx expo prebuild --platform android --no-install
 
