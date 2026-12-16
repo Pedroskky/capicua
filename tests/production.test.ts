@@ -31,11 +31,11 @@ describe('EAS y Google Play', () => {
     expect(app.slug).toBe('capicua');
     expect(app.extra.eas.projectId).toBe('ae7ab5ca-35fc-4851-988d-82f817673387');
     expect(app.orientation).toBe('portrait');
-    expect(app.version).toBe('1.2.0');
+    expect(app.version).toBe('1.3.0');
     expect(app.android.package).toBe('com.pedroskky.capicua');
-    // versionCode fijo en app.json: lo usan las builds de GitHub Actions (1.1.1 (101)). Para subir a
+    // versionCode fijo en app.json: lo usan las builds de GitHub Actions (1.3.0 (104)). Para subir a
     // Play tiene que ser mayor que el último publicado; se incrementa en cada versión nueva.
-    expect(app.android.versionCode).toBe(102);
+    expect(app.android.versionCode).toBe(104);
     const es = JSON.parse(readFileSync(join(ROOT, app.locales.es), 'utf8'));
     const en = JSON.parse(readFileSync(join(ROOT, app.locales.en), 'utf8'));
     expect(es.android.app_name).toBe('Capicúa');
