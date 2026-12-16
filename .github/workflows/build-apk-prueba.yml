@@ -1,3 +1,6 @@
+
+File
+build-apk-prueba.yml
 name: Compilar APK de prueba
 
 # Manual (workflow_dispatch) y también automático en cada push a main,
@@ -14,7 +17,7 @@ jobs:
     env:
       EXPO_PUBLIC_USE_TEST_ADS: '1'
       EXPO_PUBLIC_DEV_MENU: '1'
-      # Multijugador online (Supabase). Se incrustan en el bundle al compilar.
+      # Multijugador online (Supabase): se usan en el paso "Generar configuración del online".
       EXPO_PUBLIC_SUPABASE_URL: ${{ secrets.EXPO_PUBLIC_SUPABASE_URL }}
       EXPO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.EXPO_PUBLIC_SUPABASE_ANON_KEY }}
 
@@ -38,21 +41,27 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
-      # Diagnóstico: imprime LONGITUDES (no valores) para saber si los secrets se resuelven.
-      # Esperado: URL=38 y KEY=100+ (si sale 0, el secret no se está leyendo).
+      # Diagnóstico informativo: longitudes de los secrets (si salen 0, el generador usa el respaldo).
       - name: Diagnóstico del online
         run: |
           echo "EXPO_PUBLIC_SUPABASE_URL longitud: ${#EXPO_PUBLIC_SUPABASE_URL}"
           echo "EXPO_PUBLIC_SUPABASE_ANON_KEY longitud: ${#EXPO_PUBLIC_SUPABASE_ANON_KEY}"
 
-      # Expo carga automáticamente un archivo .env del proyecto al crear el bundle
-      # (es el mismo mecanismo que usa EAS Build). Este método no depende de que
-      # las variables lleguen por el entorno de gradle.
-      - name: Escribir .env del online
+      # El bundler de Android no recibe las variables por el entorno (verificado), así que los
+      # valores se escriben como CÓDIGO en lib/online-build-config.ts, que Metro incluye siempre.
+      # Usa los secrets si se resuelven; si no, el URL y la clave escritos aquí debajo.
+      - name: Generar configuración del online
         run: |
-          printf 'EXPO_PUBLIC_SUPABASE_URL=%s\n' "$EXPO_PUBLIC_SUPABASE_URL" > .env
-          printf 'EXPO_PUBLIC_SUPABASE_ANON_KEY=%s\n' "$EXPO_PUBLIC_SUPABASE_ANON_KEY" >> .env
-          wc -c .env
+          URL="${EXPO_PUBLIC_SUPABASE_URL:-https://bmjcnjojwhysjocfnhn.supabase.co}"
+          KEY="${EXPO_PUBLIC_SUPABASE_ANON_KEY:-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJtamNuam9qd2h5c3lqb2NmbmhuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczMzQzMTQsImV4cCI6MjExMjkxMDMxNH0.oUbn792NWRB5DXM9YSuluhEIwMZalv2UkWz4PiL6_1I}"
+          if [ "$KEY" = "PEGA_AQUI_TU_CLAVE_ANON_DE_SUPABASE" ]; then
+            echo "FALTA LA CLAVE ANON: edita este workflow y pega tu clave en la línea KEY=..."
+            exit 1
+          fi
+          printf '// Generado por GitHub Actions durante este build. No editar a mano.\n' > lib/online-build-config.ts
+          printf "export const BUILD_SUPABASE_URL = '%s';\n" "$URL" >> lib/online-build-config.ts
+          printf "export const BUILD_SUPABASE_ANON_KEY = '%s';\n" "$KEY" >> lib/online-build-config.ts
+          echo "Config generada: URL=${#URL} chars, KEY=${#KEY} chars"
 
       - name: Generar proyecto Android (expo prebuild)
         run: npx expo prebuild --platform android --no-install
@@ -77,7 +86,7 @@ jobs:
             -Pandroid.injected.signing.key.alias=capicuatest \
             -Pandroid.injected.signing.key.password=capicuatest123
 
-      # Comprueba el bytecode final: si la URL de Supabase está dentro, el botón online funciona.
+      # Verificación real: el bytecode final debe contener la URL del proyecto de Supabase.
       - name: Verificar online incrustado
         run: |
           BUNDLE=$(find android/app/build \( -name "*.hbc" -o -name "index.android.bundle" \) -type f | head -1)
