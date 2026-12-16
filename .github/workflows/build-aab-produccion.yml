@@ -28,6 +28,13 @@ jobs:
 
       - run: npm ci
 
+      # Expo carga automáticamente un archivo .env del proyecto al crear el bundle.
+      - name: Escribir .env del online
+        run: |
+          printf 'EXPO_PUBLIC_SUPABASE_URL=%s\n' "$EXPO_PUBLIC_SUPABASE_URL" > .env
+          printf 'EXPO_PUBLIC_SUPABASE_ANON_KEY=%s\n' "$EXPO_PUBLIC_SUPABASE_ANON_KEY" >> .env
+          wc -c .env
+
       - run: npx expo prebuild --platform android --no-install
 
       - name: Decodificar keystore desde Secrets
@@ -48,6 +55,16 @@ jobs:
             -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
             -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+
+      - name: Verificar online incrustado
+        run: |
+          BUNDLE=$(find android/app/build \( -name "*.hbc" -o -name "index.android.bundle" \) -type f | head -1)
+          echo "Bundle: $BUNDLE"
+          if [ -n "$BUNDLE" ] && grep -qa "bmjcnjojwhysjocfnhn" "$BUNDLE"; then
+            echo "ONLINE_INCORPORADO=SI"
+          else
+            echo "ONLINE_INCORPORADO=NO"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
