@@ -457,6 +457,7 @@ export const es = {
   'online.rivals': 'Rivales',
   'online.teammates': 'Como pareja',
   'online.pairHint': 'Con un amigo: enfrente (rivales) o a tu lado (pareja). Los asientos que falten los llena la máquina.',
+  'online.roomOfThree': 'Ya son {n}: el anfitrión puede repartir; la máquina completa la mesa.',
   'home.onlineHint': 'Partida rápida con código o en mesas públicas. Los asientos vacíos los lleva la máquina.',
   'online.quick': 'Partida rápida',
   'online.quickHint': 'Entra en la primera mesa pública con sitio; si no llega nadie, se juega con la máquina.',
