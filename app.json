@@ -15,7 +15,7 @@
     },
     "android": {
       "package": "com.pedroskky.capicua",
-      "versionCode": 104,
+      "versionCode": 105,
       "blockedPermissions": [
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO"
