@@ -15,7 +15,7 @@ import {
   type MatchState,
   type Move,
 } from '@/game/engine';
-import type { LoggedEvent, PairStyle, RoomSeat } from '@/game/online/types';
+import type { LoggedEvent, PairStyle, RoomMode, RoomSeat } from '@/game/online/types';
 
 /** Orden en que se sientan los humanos según el estilo de parejas (los que falten van a la máquina). */
 export const SEAT_ORDER: Record<PairStyle, number[]> = {
@@ -25,36 +25,55 @@ export const SEAT_ORDER: Record<PairStyle, number[]> = {
   teammates: [0, 2, 1, 3],
 };
 
+/** Mano a mano: solo dos asientos, cada uno es su propio equipo y hay pozo para robar. */
+export const SINGLE_SEAT_ORDER = [0, 1];
+
+/** Cuántas personas caben en la mesa según el modo. */
+export function roomCapacity(mode: RoomMode): number {
+  return mode === 'single' ? 2 : 4;
+}
+
+/** El orden de asientos de una mesa: dos puestos en mano a mano, cuatro en parejas. */
+export function seatOrderFor(mode: RoomMode, pairStyle: PairStyle): number[] {
+  return mode === 'single' ? SINGLE_SEAT_ORDER : SEAT_ORDER[pairStyle];
+}
+
+/** El modo que llega por la red o del log viejo: solo «single» es mano a mano; lo que falta es parejas. */
+export function safeMode(raw: unknown): RoomMode {
+  return raw === 'single' ? 'single' : 'partners';
+}
+
 export function playersOf(seats: readonly RoomSeat[]): number {
   return seats.filter((s) => s.kind === 'human').length;
 }
 
-/** Primer asiento libre para el siguiente humano (null si la sala está llena de personas). */
-export function nextSeatFor(pairStyle: PairStyle, seats: readonly RoomSeat[]): number | null {
+/** Primer asiento libre para el siguiente humano (null si la mesa está llena de personas). */
+export function nextSeatFor(mode: RoomMode, pairStyle: PairStyle, seats: readonly RoomSeat[]): number | null {
   const taken = new Set(seats.filter((s) => s.kind === 'human').map((s) => s.seat));
-  for (const seat of SEAT_ORDER[pairStyle]) {
+  for (const seat of seatOrderFor(mode, pairStyle)) {
     if (!taken.has(seat)) return seat;
   }
   return null;
 }
 
 /** Completa los asientos que quedan con la máquina (mismo orden que nextSeatFor). */
-export function fillWithAi(pairStyle: PairStyle, seats: readonly RoomSeat[]): RoomSeat[] {
+export function fillWithAi(mode: RoomMode, pairStyle: PairStyle, seats: readonly RoomSeat[]): RoomSeat[] {
+  const order = seatOrderFor(mode, pairStyle);
   const out: RoomSeat[] = seats.filter((s) => s.kind === 'human') as RoomSeat[];
-  const next = nextSeatFor(pairStyle, seats);
-  if (next !== null) {
-    for (const seat of SEAT_ORDER[pairStyle].slice(SEAT_ORDER[pairStyle].indexOf(next))) {
+  const firstFree = order.find((seat) => !out.some((s) => s.seat === seat));
+  if (firstFree !== undefined) {
+    for (const seat of order.slice(order.indexOf(firstFree))) {
       if (!out.some((s) => s.seat === seat)) out.push({ seat, kind: 'ai' });
     }
   }
   return out.sort((a, b) => a.seat - b.seat);
 }
 
-/** Quita a un humano de la sala y reordena los asientos según el estilo (para cuando alguien sale). */
-export function withoutHuman(seats: readonly RoomSeat[], uid: string, pairStyle: PairStyle): RoomSeat[] {
+/** Quita a un humano de la sala y reordena los asientos según el modo (para cuando alguien sale). */
+export function withoutHuman(seats: readonly RoomSeat[], uid: string, mode: RoomMode, pairStyle: PairStyle): RoomSeat[] {
   const rest = seats.filter((s) => !(s.kind === 'human' && s.uid === uid));
   const humans = rest.filter((s) => s.kind === 'human') as RoomSeat[];
-  const order = SEAT_ORDER[pairStyle];
+  const order = seatOrderFor(mode, pairStyle);
   return humans
     .map((s, i) => ({ ...(s as RoomSeat), seat: order[i] }))
     .sort((a, b) => a.seat - b.seat);
@@ -90,7 +109,8 @@ export function rebuildMatch(events: readonly LoggedEvent[]): MatchState | null 
   if (open.t === 'start' || open.t === 'rematch') {
     const rules = safeRules(open.rules, DEFAULT_RULES);
     const aiLevel = safeAiLevel(open.aiLevel, 'veteran');
-    let match = createMatch(safeSeed(open.seed) ?? 0, rules, { mode: 'partners', aiLevel });
+    // Los logs viejos no traen modo: eran de parejas. Los nuevos traen el modo de la sala.
+    let match = createMatch(safeSeed(open.seed) ?? 0, rules, { mode: safeMode(open.mode), aiLevel });
     for (let i = start + 1; i < events.length; i++) {
       const ev = events[i];
       try {

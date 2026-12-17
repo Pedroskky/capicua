@@ -14,11 +14,12 @@ import {
   nextHostUid,
   rebuildMatch,
   safeAiLevel,
+  safeMode,
   safeRules,
   safeSeed,
   withoutHuman,
 } from '@/game/online/protocol';
-import type { HumanSeat, LoggedEvent, PairStyle, RoomInfo, RoomSeat, RoomVisibility } from '@/game/online/types';
+import type { HumanSeat, LoggedEvent, PairStyle, RoomInfo, RoomMode, RoomSeat, RoomVisibility } from '@/game/online/types';
 import { supabaseClient } from '@/lib/supabase';
 import type { TranslationKey } from '@/lib/i18n';
 
@@ -26,6 +27,9 @@ import type { TranslationKey } from '@/lib/i18n';
 export function onlineSeed(): number {
   return (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
 }
+
+/** Cuando una mesa de mano a mano se llena de personas, el anfitrión reparte enseguida. */
+const FULL_ROOM_START_MS = 1200;
 
 export type OnlinePhase = 'idle' | 'connecting' | 'waiting' | 'playing';
 
@@ -54,15 +58,15 @@ export interface OnlineApi {
   noticeKey: TranslationKey | null;
   /** Fecha en que la partida rápida arranca sola (solo anfitrión) o null. */
   autoStartAt: number | null;
-  quickMatch(pairStyle: PairStyle, rules: DominoRules, aiLevel: AiLevel, name: string): Promise<void>;
-  createRoom(visibility: RoomVisibility, pairStyle: PairStyle, rules: DominoRules, aiLevel: AiLevel, name: string): Promise<void>;
+  quickMatch(mode: RoomMode, pairStyle: PairStyle, rules: DominoRules, aiLevel: AiLevel, name: string): Promise<void>;
+  createRoom(visibility: RoomVisibility, mode: RoomMode, pairStyle: PairStyle, rules: DominoRules, aiLevel: AiLevel, name: string): Promise<void>;
   joinByCode(code: string, name: string): Promise<void>;
   /** El anfitrión reparte y arranca (rellena los asientos vacíos con la máquina). */
   startMatch(): Promise<void>;
   sendMove(move: Move | null): void;
   sendNextHand(): void;
   rematch(): Promise<void>;
-  /** Cambia el estilo de parejas mientras la sala espera (solo el anfitrión). */
+  /** Cambia el estilo de parejas mientras la sala espera (solo el anfitrión, solo en parejas). */
   setPairStyle(pairStyle: PairStyle): Promise<void>;
   leave(): Promise<void>;
   dismissError(): void;
@@ -83,6 +87,7 @@ interface RoomRow {
   code: string;
   visibility: string;
   status: string;
+  mode: string;
   pair_style: string;
   ai_level: string;
   rules: unknown;
@@ -119,6 +124,7 @@ function normalizeRoom(row: RoomRow): RoomInfo | null {
     code: row.code,
     visibility: row.visibility === 'private' ? 'private' : 'public',
     status: row.status === 'playing' ? 'playing' : row.status === 'finished' ? 'finished' : 'waiting',
+    mode: safeMode(row.mode),
     pairStyle: row.pair_style === 'teammates' ? 'teammates' : 'rivals',
     aiLevel: safeAiLevel(row.ai_level, 'veteran'),
     rules: safeRules(row.rules, DEFAULT_RULES),
@@ -222,7 +228,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
       try {
         if (ev.t === 'start' || ev.t === 'rematch') {
           matchRef.current = createMatch(safeSeed(ev.seed) ?? 0, safeRules(ev.rules, DEFAULT_RULES), {
-            mode: 'partners',
+            mode: safeMode(ev.mode),
             aiLevel: safeAiLevel(ev.aiLevel, 'veteran'),
           });
           clearReply();
@@ -417,7 +423,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
   const startMatch = useCallback(async () => {
     const current = roomRef.current;
     if (!current || current.hostUid !== uidRef.current) return;
-    const seats = fillWithAi(current.pairStyle, current.seats);
+    const seats = fillWithAi(current.mode, current.pairStyle, current.seats);
     let data: unknown;
     try {
       const result = await client?.rpc('start_game', {
@@ -454,22 +460,30 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
   }, [client]);
 
   const quickMatch = useCallback(
-    async (pairStyle: PairStyle, rules: DominoRules, aiLevel: AiLevel, name: string) => {
+    async (mode: RoomMode, pairStyle: PairStyle, rules: DominoRules, aiLevel: AiLevel, name: string) => {
       if (!enabled) {
         setErrorKey('online.errDisabled');
         return;
       }
       reset();
       setPhase('connecting');
-      const info = await installRow('quick_match', { p_name: name.slice(0, 16), p_pair_style: pairStyle, p_rules: rules, p_ai_level: aiLevel });
-      if (info) enterRoom(info, { autoStart: info.hostUid === uidRef.current });
+      // En parejas la partida rápida arranca sola al rato (con la máquina en los asientos que falten);
+      // en mano a mano espera a que llegue la otra persona (el anfitrión puede arrancar cuando quiera).
+      const info = await installRow('quick_match', {
+        p_name: name.slice(0, 16),
+        p_mode: mode,
+        p_pair_style: pairStyle,
+        p_rules: rules,
+        p_ai_level: aiLevel,
+      });
+      if (info) enterRoom(info, { autoStart: mode === 'partners' && info.hostUid === uidRef.current });
       else setPhase('idle');
     },
     [enabled, enterRoom, installRow, reset],
   );
 
   const createRoom = useCallback(
-    async (visibility: RoomVisibility, pairStyle: PairStyle, rules: DominoRules, aiLevel: AiLevel, name: string) => {
+    async (visibility: RoomVisibility, mode: RoomMode, pairStyle: PairStyle, rules: DominoRules, aiLevel: AiLevel, name: string) => {
       if (!enabled) {
         setErrorKey('online.errDisabled');
         return;
@@ -478,6 +492,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
       setPhase('connecting');
       const info = await installRow('create_room', {
         p_visibility: visibility,
+        p_mode: mode,
         p_pair_style: pairStyle,
         p_rules: rules,
         p_ai_level: aiLevel,
@@ -582,7 +597,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
   const setPairStyle = useCallback(
     async (pairStyle: PairStyle) => {
       const current = roomRef.current;
-      if (!current || current.hostUid !== uidRef.current || current.status !== 'waiting') return;
+      if (!current || current.hostUid !== uidRef.current || current.status !== 'waiting' || current.mode !== 'partners') return;
       try {
         const result = await client?.rpc('set_pair_style', { p_room_id: current.id, p_pair_style: pairStyle });
         const row = result?.data ? rowOf(result.data) : null;
@@ -607,7 +622,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
     try {
       forget(channelRef.current!.send({ type: 'broadcast', event: 'ev', payload: { t: 'bye', uid: uidRef.current ?? '' } }));
       if (current.hostUid === uidRef.current && uidRef.current) {
-        const nextHost = nextHostUid(withoutHuman(current.seats, uidRef.current, current.pairStyle));
+        const nextHost = nextHostUid(withoutHuman(current.seats, uidRef.current, current.mode, current.pairStyle));
         if (nextHost) await emitEvent({ t: 'host', hostUid: nextHost });
       }
       await client?.rpc('leave_room', { p_room_id: current.id });
@@ -619,7 +634,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
 
   const dismissError = useCallback(() => setErrorKey(null), []);
 
-  // --- Vigilantes --------------------------------------------------------------------------------
+  // --- Vigilantes ---------------------------------------------------------------------------------
 
   // Sin anfitrión en la sala: el siguiente humano conectado la toma.
   useEffect(() => {
@@ -682,13 +697,13 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
     const ms = canPlay(match, seat) ? ONLINE.remotePlayMs : ONLINE.remotePassMs;
     const timer = setTimeout(() => {
       const m = matchRef.current;
-      if (!m || m.hand.result || m.hand.turn !== seat || roomRef.current?.hostUid !== uidRef.current) return;
+      if (!m || m.hand.result || m.hand.turn !== seat || roomRef.current?.hostUid === undefined || roomRef.current.hostUid !== uidRef.current) return;
       emitEvent({ t: 'move', move: legalMoves(m, seat)[0] ?? null });
     }, ms);
     return () => clearTimeout(timer);
   }, [emitEvent, isHost, match]);
 
-  // Partida rápida: si nadie más se une en QUICK_WAIT, el anfitrión arranca con la máquina.
+  // Partida rápida de parejas: si nadie más se une en QUICK_WAIT, el anfitrión arranca con la máquina.
   useEffect(() => {
     if (!autoStartAt || !isHost || phase !== 'waiting') return;
     const remaining = autoStartAt - Date.now();
@@ -699,6 +714,20 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
     }, Math.max(0, remaining));
     return () => clearTimeout(timer);
   }, [autoStartAt, isHost, phase, startMatch]);
+
+  // Mano a mano: cuando entra la segunda persona, el anfitrión reparte enseguida (partida rápida).
+  useEffect(() => {
+    if (!isHost || phase !== 'waiting') return;
+    const current = roomRef.current;
+    if (!current || current.mode !== 'single') return;
+    const humans = current.seats.filter((s) => s.kind === 'human').length;
+    if (humans < 2) return;
+    const timer = setTimeout(() => {
+      const live = roomRef.current;
+      if (live && live.status === 'waiting' && live.hostUid === uidRef.current) startMatch().catch(() => undefined);
+    }, FULL_ROOM_START_MS);
+    return () => clearTimeout(timer);
+  }, [isHost, phase, room, startMatch]);
 
   useEffect(() => () => clearChannel(), [clearChannel]);
 

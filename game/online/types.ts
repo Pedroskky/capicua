@@ -7,6 +7,8 @@ import type { Move } from '@/game/engine';
 
 /** Con quién se sienta el segundo humano: enfrente (rivales) o como tu pareja (teammates). */
 export type PairStyle = 'rivals' | 'teammates';
+/** Modo de la sala: parejas (4 asientos, 0 y 2 contra 1 y 3) o mano a mano (2 asientos, con pozo). */
+export type RoomMode = 'partners' | 'single';
 export type RoomVisibility = 'public' | 'private';
 export type RoomStatus = 'waiting' | 'playing' | 'finished';
 
@@ -30,6 +32,8 @@ export interface RoomInfo {
   code: string;
   visibility: RoomVisibility;
   status: RoomStatus;
+  /** Parejas o mano a mano: fija cuántos asientos tiene la mesa y si se roba del pozo. */
+  mode: RoomMode;
   pairStyle: PairStyle;
   aiLevel: AiLevel;
   rules: DominoRules;
@@ -42,13 +46,13 @@ export interface RoomInfo {
 /** Lo que viaja por el canal de la sala y queda en el log (`rooms.events`). */
 export type RoomEvent =
   /** El anfitrión abre la partida: semilla, reglas y asientos definitivos. */
-  | { t: 'start'; seed: number; rules: DominoRules; aiLevel: AiLevel; seats: RoomSeat[] }
+  | { t: 'start'; seed: number; rules: DominoRules; aiLevel: AiLevel; seats: RoomSeat[]; mode?: RoomMode }
   /** Jugada del turno (move null = robar si se puede, si no pasar). */
   | { t: 'move'; move: Move | null }
   /** Pasar a la siguiente mano (tras el resumen). */
   | { t: 'hand' }
   /** Nueva partida en la misma sala (revancha) con otra semilla. Lleva reglas y nivel: no depende de eventos anteriores. */
-  | { t: 'rematch'; seed: number; rules: DominoRules; aiLevel: AiLevel }
+  | { t: 'rematch'; seed: number; rules: DominoRules; aiLevel: AiLevel; mode?: RoomMode }
   /** Migración de anfitrión (el anterior se cayó o salió). */
   | { t: 'host'; hostUid: string };
 

@@ -1,6 +1,7 @@
-// Lobby del multijugador: nombre, partida rápida (sala pública que se llena con la máquina al rato),
-// sala con código para los amigos (rivales o como pareja) y la sala en espera con sus asientos.
-// Sin configuración de Supabase avisa con claridad y no se rompe.
+// Lobby del multijugador: nombre, partida rápida (sala pública; en parejas se llena con la máquina al
+// rato y en mano a mano espera a la otra persona), sala con código para los amigos y la sala en espera
+// con sus asientos. Modo de mesa: parejas (4) o mano a mano (1 v 1 con pozo). Sin configuración de
+// Supabase avisa con claridad y no se rompe.
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
@@ -8,7 +9,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Crown, Globe, KeyRound, RefreshCw, Users, Wifi } from 'lucide-react-native';
 import { ONLINE, COLORS } from '@/game/config';
 import { fillWithAi } from '@/game/online/protocol';
-import type { PairStyle, RoomSeat } from '@/game/online/types';
+import type { PairStyle, RoomMode, RoomSeat } from '@/game/online/types';
 import { ActionButton } from '@/components/ui/ActionButton';
 import { FONTS, shadowText } from '@/components/ui/theme';
 import { useOnline, useOnlineName } from '@/components/online/OnlineProvider';
@@ -26,6 +27,7 @@ export function OnlineLobby() {
   const online = useOnline();
   const { settings } = useSettings();
   const [name, saveName] = useOnlineName(t('online.defaultName'));
+  const [mode, setMode] = useState<RoomMode>('partners');
   const [pairStyle, setPairStyle] = useState<PairStyle>('rivals');
   const [code, setCode] = useState('');
   const [, force] = useState(0);
@@ -43,9 +45,9 @@ export function OnlineLobby() {
   }, [online.phase, online.match, router]);
 
   const seatsPreview = useMemo<RoomSeat[]>(() => {
-    if (online.room) return fillWithAi(online.room.pairStyle, online.room.seats);
-    return fillWithAi(pairStyle, []);
-  }, [online.room, pairStyle]);
+    if (online.room) return fillWithAi(online.room.mode, online.room.pairStyle, online.room.seats);
+    return fillWithAi(mode, pairStyle, []);
+  }, [online.room, mode, pairStyle]);
 
   const exit = () => {
     online.leave().catch(() => undefined);
@@ -79,6 +81,7 @@ export function OnlineLobby() {
     const room = online.room;
     const connected = online.connectedUids;
     const seconds = online.autoStartAt ? Math.max(0, Math.ceil((online.autoStartAt - Date.now()) / 1000)) : null;
+    const humansInRoom = room.seats.filter((s) => s.kind === 'human').length;
     return (
       <SafeAreaView style={styles.root}>
         <ScrollView contentContainerStyle={styles.content}>
@@ -91,10 +94,14 @@ export function OnlineLobby() {
           </View>
 
           <View style={styles.card}>
-            <Text style={styles.cardTitle}>{room.visibility === 'private' ? t('online.codeShare') : t('online.publicRoom')}</Text>
+            <Text style={styles.cardTitle}>
+              {room.visibility === 'private' ? t('online.codeShare') : t('online.publicRoom')}
+              {' · '}
+              {room.mode === 'single' ? t('home.single') : t('home.partners')}
+            </Text>
             <Text style={[styles.code, shadowText]}>{room.code}</Text>
             <Text style={styles.hint}>{t('online.codeHint')}</Text>
-            {online.isHost ? (
+            {online.isHost && room.mode === 'partners' ? (
               <View style={styles.pairRow}>
                 <Pressable
                   accessibilityRole="button"
@@ -118,7 +125,11 @@ export function OnlineLobby() {
                 </Pressable>
               </View>
             ) : (
-              <Text style={styles.hint}>{t('online.waitingHost')}</Text>
+              <Text style={styles.hint}>{online.isHost && room.mode === 'single' ? t('home.singleHint') : t('online.waitingHost')}</Text>
+            )}
+            {/* Salas de 3: en la mesa de parejas caben 3 personas y la máquina completa el cuarto asiento. */}
+            {room.mode === 'partners' && humansInRoom >= 3 && (
+              <Text style={styles.hint}>{t('online.roomOfThree', { n: humansInRoom })}</Text>
             )}
           </View>
 
@@ -204,25 +215,57 @@ export function OnlineLobby() {
           <View style={styles.pairRow}>
             <Pressable
               accessibilityRole="button"
-              onPress={() => setPairStyle('rivals')}
-              style={({ pressed }) => [styles.chip, pairStyle === 'rivals' && styles.chipOn, pressed && styles.pressed]}
+              onPress={() => setMode('partners')}
+              style={({ pressed }) => [styles.chip, mode === 'partners' && styles.chipOn, pressed && styles.pressed]}
             >
-              <Text style={[styles.chipText, pairStyle === 'rivals' && styles.chipTextOn]}>{t('online.rivals')}</Text>
+              <Text style={[styles.chipText, mode === 'partners' && styles.chipTextOn]}>{t('home.partners')}</Text>
             </Pressable>
             <Pressable
               accessibilityRole="button"
-              onPress={() => setPairStyle('teammates')}
-              style={({ pressed }) => [styles.chip, pairStyle === 'teammates' && styles.chipOn, pressed && styles.pressed]}
+              onPress={() => setMode('single')}
+              style={({ pressed }) => [styles.chip, mode === 'single' && styles.chipOn, pressed && styles.pressed]}
             >
-              <Text style={[styles.chipText, pairStyle === 'teammates' && styles.chipTextOn]}>{t('online.teammates')}</Text>
+              <Text style={[styles.chipText, mode === 'single' && styles.chipTextOn]}>{t('home.single')}</Text>
             </Pressable>
           </View>
-          <Text style={styles.hint}>{t('online.pairHint')}</Text>
+          {mode === 'partners' ? (
+            <>
+              <View style={styles.pairRow}>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setPairStyle('rivals')}
+                  style={({ pressed }) => [styles.chip, pairStyle === 'rivals' && styles.chipOn, pressed && styles.pressed]}
+                >
+                  <Text style={[styles.chipText, pairStyle === 'rivals' && styles.chipTextOn]}>{t('online.rivals')}</Text>
+                </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  onPress={() => setPairStyle('teammates')}
+                  style={({ pressed }) => [styles.chip, pairStyle === 'teammates' && styles.chipOn, pressed && styles.pressed]}
+                >
+                  <Text style={[styles.chipText, pairStyle === 'teammates' && styles.chipTextOn]}>{t('online.teammates')}</Text>
+                </Pressable>
+              </View>
+              <Text style={styles.hint}>{t('online.pairHint')}</Text>
+            </>
+          ) : (
+            <Text style={styles.hint}>{t('home.singleHint')}</Text>
+          )}
         </View>
 
-        <ActionButton label={t('online.quick')} icon={Globe} variant="primary" onPress={() => online.quickMatch(pairStyle, settings.rules, settings.aiLevel, name).catch(() => undefined)} />
-        <Text style={styles.modeHint}>{t('online.quickHint')}</Text>
-        <ActionButton label={t('online.create')} icon={Crown} variant="secondary" onPress={() => online.createRoom('private', pairStyle, settings.rules, settings.aiLevel, name).catch(() => undefined)} />
+        <ActionButton
+          label={t('online.quick')}
+          icon={Globe}
+          variant="primary"
+          onPress={() => online.quickMatch(mode, pairStyle, settings.rules, settings.aiLevel, name).catch(() => undefined)}
+        />
+        <Text style={styles.modeHint}>{mode === 'partners' ? t('online.quickHint') : t('home.singleHint')}</Text>
+        <ActionButton
+          label={t('online.create')}
+          icon={Crown}
+          variant="secondary"
+          onPress={() => online.createRoom('private', mode, pairStyle, settings.rules, settings.aiLevel, name).catch(() => undefined)}
+        />
         <Text style={styles.modeHint}>{t('online.createHint')}</Text>
 
         <View style={styles.card}>
