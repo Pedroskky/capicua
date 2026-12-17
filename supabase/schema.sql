@@ -61,6 +61,9 @@ as $$
   end;
 $$;
 
+-- Limpieza: en instalaciones viejas quedaba una seat_preference(text) de 1 argumento; ya no se usa.
+drop function if exists public.seat_preference(text);
+
 -- Capacidad de la mesa según el modo (2 en mano a mano, 4 en parejas).
 create or replace function public.room_capacity(p_mode text)
 returns int
@@ -129,13 +132,16 @@ begin
 end;
 $$;
 
--- Firma vieja (app ya publicada): mesa de parejas, como siempre.
+-- Firma vieja (app ya publicada): mesa de parejas, como siempre. En bases ya instaladas esta firma
+-- existe CON valores por omisión y Postgres no permite quitárselos con create or replace (error
+-- 42P13), así que se suelta primero y se crea de nuevo con los mismos defaults. Idempotente.
+drop function if exists public.create_room(text, text, text, jsonb, text);
 create or replace function public.create_room(
-  p_visibility text,
-  p_pair_style text,
-  p_name text,
-  p_rules jsonb,
-  p_ai_level text
+  p_visibility text default 'public',
+  p_pair_style text default 'rivals',
+  p_name text default '',
+  p_rules jsonb default '{}'::jsonb,
+  p_ai_level text default 'veteran'
 )
 returns jsonb
 language plpgsql security definer set search_path = public
@@ -256,12 +262,14 @@ begin
 end;
 $$;
 
--- Firma vieja (app ya publicada): partida rápida de parejas, como siempre.
+-- Firma vieja (app ya publicada): partida rápida de parejas, como siempre. Mismo caso que
+-- create_room: se suelta primero (podía tener defaults) y se crea de nuevo igual. Idempotente.
+drop function if exists public.quick_match(text, text, jsonb, text);
 create or replace function public.quick_match(
-  p_name text,
-  p_pair_style text,
-  p_rules jsonb,
-  p_ai_level text
+  p_name text default '',
+  p_pair_style text default 'rivals',
+  p_rules jsonb default '{}'::jsonb,
+  p_ai_level text default 'veteran'
 )
 returns jsonb
 language plpgsql security definer set search_path = public
