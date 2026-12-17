@@ -1,10 +1,15 @@
 -- Capicúa online: salas de dominó por turnos sobre el plan gratis de Supabase.
--- Pega TODO este archivo en el SQL Editor de tu proyecto (pestaña SQL → New query → Run), una sola vez.
+-- Pega TODO este archivo en el SQL Editor de tu proyecto (pestaña SQL → New query → Run). Es seguro
+-- volver a pegarlo después de actualizar la app: todo es idempotente (create or replace / if not exists).
 -- Qué crea:
---   * tabla public.rooms: la sala (código, asientos, reglas y el log autoritativo de eventos)
+--   * tabla public.rooms: la sala (código, modo, asientos, reglas y el log autoritativo de eventos)
 --   * seguridad por filas (RLS): solo se ven salas públicas en espera o donde estás sentado
 --   * funciones RPC: crear/unirse/quick match, arrancar, append de eventos con control de versión,
 --     latido del anfitrión, migración de anfitrión y salir
+-- Modos de mesa (columna `mode`):
+--   * 'partners': el de siempre, 4 asientos (parejas 0+2 contra 1+3, rivales o como pareja)
+--   * 'single':   mano a mano, 2 asientos, cada uno por su cuenta y con pozo para robar
+-- Las RPC viejas (sin p_mode) siguen existiendo para la app ya publicada y crean mesas de parejas.
 -- Después habilita Authentication → Providers → Anonymous (ver supabase/README.md).
 
 create table if not exists public.rooms (
@@ -26,6 +31,11 @@ create table if not exists public.rooms (
   updated_at timestamptz not null default now()
 );
 
+-- Mesas mano a mano (1 v 1 con pozo). En instalaciones viejas añade la columna; en las nuevas la
+-- create table de arriba no la trae, así que se deja al ALTER como única fuente (idempotente).
+alter table public.rooms add column if not exists mode varchar(10) not null default 'partners'
+  check (mode in ('partners', 'single'));
+
 create index if not exists rooms_waiting_public on public.rooms (created_at)
   where visibility = 'public' and status = 'waiting';
 
@@ -39,12 +49,24 @@ end $$;
 
 -- ---------------------------------------------------------------- funciones auxiliares
 
--- Orden en que se sientan los humanos (igual que SEAT_ORDER en game/online/protocol.ts).
-create or replace function public.seat_preference(p_pair_style text)
+-- Orden en que se sientan los humanos (igual que seatOrderFor en game/online/protocol.ts).
+create or replace function public.seat_preference(p_mode text, p_pair_style text)
 returns int[]
 language sql immutable
 as $$
-  select case when p_pair_style = 'teammates' then array[0, 2, 1, 3] else array[0, 1, 2, 3] end;
+  select case
+    when p_mode = 'single' then array[0, 1]
+    when p_pair_style = 'teammates' then array[0, 2, 1, 3]
+    else array[0, 1, 2, 3]
+  end;
+$$;
+
+-- Capacidad de la mesa según el modo (2 en mano a mano, 4 en parejas).
+create or replace function public.room_capacity(p_mode text)
+returns int
+language sql immutable
+as $$
+  select case when p_mode = 'single' then 2 else 4 end;
 $$;
 
 create or replace function public.room_humans(p_seats jsonb)
@@ -76,6 +98,7 @@ $$;
 
 create or replace function public.create_room(
   p_visibility text default 'public',
+  p_mode text default 'partners',
   p_pair_style text default 'rivals',
   p_name text default '',
   p_rules jsonb default '{}'::jsonb,
@@ -90,10 +113,11 @@ begin
   if auth.uid() is null then
     raise exception 'auth required';
   end if;
-  insert into public.rooms (code, visibility, pair_style, rules, ai_level, host_uid, seats)
+  insert into public.rooms (code, visibility, mode, pair_style, rules, ai_level, host_uid, seats)
   values (
     public.new_room_code(),
     case when p_visibility = 'private' then 'private' else 'public' end,
+    case when p_mode = 'single' then 'single' else 'partners' end,
     case when p_pair_style = 'teammates' then 'teammates' else 'rivals' end,
     p_rules,
     left(coalesce(p_ai_level, 'veteran'), 10),
@@ -102,6 +126,22 @@ begin
   )
   returning * into r;
   return to_jsonb(r);
+end;
+$$;
+
+-- Firma vieja (app ya publicada): mesa de parejas, como siempre.
+create or replace function public.create_room(
+  p_visibility text,
+  p_pair_style text,
+  p_name text,
+  p_rules jsonb,
+  p_ai_level text
+)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+begin
+  return public.create_room(p_visibility, 'partners', p_pair_style, p_name, p_rules, p_ai_level);
 end;
 $$;
 
@@ -131,10 +171,10 @@ begin
     raise exception 'room not found';
   end if;
   select count(*) into humans from public.room_humans(r.seats);
-  if humans >= 4 then
+  if humans >= public.room_capacity(r.mode) then
     raise exception 'room full';
   end if;
-  pref := public.seat_preference(r.pair_style);
+  pref := public.seat_preference(r.mode, r.pair_style);
   my_seat := pref[humans + 1];
   update public.rooms
   set seats = r.seats || jsonb_build_object('seat', my_seat, 'kind', 'human', 'uid', auth.uid()::text, 'name', left(coalesce(p_name, ''), 16)),
@@ -164,9 +204,10 @@ end;
 $$;
 
 -- Partida rápida: si ya estás en una sala viva te devuelve a ella; si no, entra en la primera pública
--- en espera con sitio y, si no hay ninguna, crea una (tú de anfitrión).
+-- en espera del modo pedido con sitio y, si no hay ninguna, crea una (tú de anfitrión).
 create or replace function public.quick_match(
   p_name text default '',
+  p_mode text default 'partners',
   p_pair_style text default 'rivals',
   p_rules jsonb default '{}'::jsonb,
   p_ai_level text default 'veteran'
@@ -177,10 +218,12 @@ as $$
 declare
   r public.rooms;
   rid uuid;
+  my_mode text;
 begin
   if auth.uid() is null then
     raise exception 'auth required';
   end if;
+  my_mode := case when p_mode = 'single' then 'single' else 'partners' end;
   -- Limpieza: salas sin anfitrión (30 min) o muy viejas (2 h) se van.
   delete from public.rooms where host_seen < now() - interval '30 minutes' or created_at < now() - interval '2 hours';
   select * into r
@@ -196,7 +239,8 @@ begin
   for rid in
     select id from public.rooms
     where visibility = 'public' and status = 'waiting' and host_seen > now() - interval '10 minutes'
-      and (select count(*) from public.room_humans(seats)) < 4
+      and mode = my_mode
+      and (select count(*) from public.room_humans(seats)) < public.room_capacity(mode)
     order by created_at
     limit 5
   loop
@@ -208,13 +252,29 @@ begin
       null;
     end;
   end loop;
-  return public.create_room('public', p_pair_style, p_name, p_rules, p_ai_level);
+  return public.create_room('public', my_mode, p_pair_style, p_name, p_rules, p_ai_level);
+end;
+$$;
+
+-- Firma vieja (app ya publicada): partida rápida de parejas, como siempre.
+create or replace function public.quick_match(
+  p_name text,
+  p_pair_style text,
+  p_rules jsonb,
+  p_ai_level text
+)
+returns jsonb
+language plpgsql security definer set search_path = public
+as $$
+begin
+  return public.quick_match(p_name, 'partners', p_pair_style, p_rules, p_ai_level);
 end;
 $$;
 
 -- ---------------------------------------------------------------- partida en curso
 
 -- El anfitrión reparte y abre la partida: guarda el evento «start» y fija los asientos definitivos.
+-- El evento lleva el modo de la sala para que todos rearmen el motor igual (parejas o mano a mano).
 create or replace function public.start_game(
   p_room_id uuid,
   p_seed bigint,
@@ -243,7 +303,7 @@ begin
       seats = p_seats,
       rules = p_rules,
       ai_level = left(coalesce(p_ai_level, 'veteran'), 10),
-      events = r.events || jsonb_build_object('t', 'start', 'seed', p_seed, 'rules', p_rules, 'aiLevel', p_ai_level, 'seats', p_seats),
+      events = r.events || jsonb_build_object('t', 'start', 'seed', p_seed, 'rules', p_rules, 'aiLevel', p_ai_level, 'seats', p_seats, 'mode', r.mode),
       version = r.version + 1,
       host_seen = now(),
       updated_at = now()
@@ -284,7 +344,7 @@ begin
 end;
 $$;
 
--- Revancha en la misma sala: nueva semilla y de nuevo a jugar.
+-- Revancha en la misma sala: nueva semilla y de nuevo a jugar (conserva el modo de la sala).
 create or replace function public.restart_match(
   p_room_id uuid,
   p_seed bigint,
@@ -308,7 +368,7 @@ begin
   set status = 'playing',
       rules = p_rules,
       ai_level = left(coalesce(p_ai_level, 'veteran'), 10),
-      events = r.events || jsonb_build_object('t', 'rematch', 'seed', p_seed, 'rules', p_rules, 'aiLevel', p_ai_level),
+      events = r.events || jsonb_build_object('t', 'rematch', 'seed', p_seed, 'rules', p_rules, 'aiLevel', p_ai_level, 'mode', r.mode),
       version = r.version + 1,
       host_seen = now(),
       updated_at = now()
@@ -364,7 +424,7 @@ as $$
   select true;
 $$;
 
--- Cambia el estilo de parejas mientras la sala espera. NO toca `version` (ese es solo del log).
+-- Cambia el estilo de parejas mientras la sala espera (solo mesas de parejas). NO toca `version`.
 create or replace function public.set_pair_style(p_room_id uuid, p_pair_style text)
 returns jsonb
 language plpgsql security definer set search_path = public
@@ -379,7 +439,7 @@ begin
   if not found then
     raise exception 'room not found';
   end if;
-  if r.status <> 'waiting' then
+  if r.status <> 'waiting' or r.mode = 'single' then
     return to_jsonb(r);
   end if;
   update public.rooms
