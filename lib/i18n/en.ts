@@ -459,6 +459,7 @@ export const en: Record<TranslationKey, string> = {
   'online.rivals': 'Rivals',
   'online.teammates': 'As partners',
   'online.pairHint': 'With a friend: facing you (rivals) or by your side (partners). Empty seats go to the machine.',
+  'online.roomOfThree': 'You are {n}: the host can deal now; the machine fills the empty seat.',
   'home.onlineHint': 'Quick match with a code or in public tables. Empty seats are played by the machine.',
   'online.quick': 'Quick match',
   'online.quickHint': 'Join the first public table with an open seat; if nobody shows up, you play with the machine.',
