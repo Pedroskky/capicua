@@ -226,8 +226,12 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
             aiLevel: safeAiLevel(ev.aiLevel, 'veteran'),
           });
           clearReply();
+          setMatch(matchRef.current);
         } else if (ev.t === 'hand') {
-          if (m && m.hand.result && m.winnerTeam === null) matchRef.current = startNextHand(m);
+          if (m && m.hand.result && m.winnerTeam === null) {
+            matchRef.current = startNextHand(m);
+            setMatch(matchRef.current);
+          }
         } else if (ev.t === 'move') {
           if (!m) return false;
           const current = m;
