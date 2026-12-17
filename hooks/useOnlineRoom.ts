@@ -418,7 +418,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
 
   const isHost = Boolean(room && uid && room.hostUid === uid);
 
-  // --- Acciones ------------------------------------------------------------------------------
+  // --- Acciones ---------------------------------------------------------------------------------
 
   const startMatch = useCallback(async () => {
     const current = roomRef.current;
@@ -634,7 +634,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
 
   const dismissError = useCallback(() => setErrorKey(null), []);
 
-  // --- Vigilantes -------------------------------------------------------------------------
+  // --- Vigilantes ---------------------------------------------------------------------------------
 
   // Sin anfitrión en la sala: el siguiente humano conectado la toma.
   useEffect(() => {
