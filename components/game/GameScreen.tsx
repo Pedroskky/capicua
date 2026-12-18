@@ -55,7 +55,7 @@ import { FONTS, shadowText } from '@/components/ui/theme';
 import { useSettings } from '@/hooks/useSettings';
 import { createMusic, createSoundBank, vibrate, type MusicPlayer, type SoundBank, type SoundName } from '@/lib/feedback';
 import { matchStore } from '@/lib/matchStore';
-import { playerName, t, teamName, type TranslationKey } from '@/lib/i18n';
+import { playerName, t, teamLabel, type TranslationKey } from '@/lib/i18n';
 import { DEV_MENU } from '@/lib/devMenu';
 import { takeForcedScenario } from '@/lib/devForced';
 
@@ -107,6 +107,11 @@ export default function GameScreen() {
     if (op.enabled && op.room) return op.room.seats.some((s) => s.kind === 'human' && s.seat === seat);
     return isHumanSeat(live.current.match, seat);
   }, []);
+  /** Nombres por asiento para el marcador y el resumen (online: los reales de la sala; local: undefined). */
+  const seatNames = useMemo<string[] | null>(() => {
+    if (!online.enabled || !online.room) return null;
+    return match.hand.hands.map((_, seat) => nameOf(seat));
+  }, [online.enabled, online.room, match, nameOf]);
   const [handReport, setHandReport] = useState<ActivityReport | null>(null);
   const players = match.hand.hands.length;
   const hotseat = match.mode === 'hotseat';
@@ -511,7 +516,7 @@ export default function GameScreen() {
               )}
             </View>
           )}
-          {drawable && (
+          {drawable && !online.awaitingReply && (
             <View style={[styles.drawRow, { top: regions.fanTop - 84 }]}>
               <ActionButton compact label={t('game.draw', { n: match.hand.boneyard.length })} onPress={() => doMove(null)} />
             </View>
@@ -550,11 +555,11 @@ export default function GameScreen() {
         </Pressable>
         <View style={styles.scores}>
           <Text style={[styles.scoreText, { color: COLORS.us }]} numberOfLines={1}>
-            {teamName(0, match.mode)} {match.scores[0]}
+            {teamLabel(0, match.mode, seatNames)} {match.scores[0]}
           </Text>
           <Text style={styles.scoreSep}>·</Text>
           <Text style={[styles.scoreText, { color: COLORS.them }]} numberOfLines={1}>
-            {teamName(1, match.mode)} {match.scores[1]}
+            {teamLabel(1, match.mode, seatNames)} {match.scores[1]}
           </Text>
         </View>
         <View style={styles.handInfo}>
@@ -608,6 +613,7 @@ export default function GameScreen() {
         <HandSummary
           match={match}
           report={handReport}
+          seatNames={seatNames}
           nextLabel={onlineActiveRef.current && !onlineRef.current.isHost ? t('online.waitingHand') : undefined}
           onNext={nextHand}
           onReview={() => {
