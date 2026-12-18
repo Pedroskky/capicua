@@ -2,7 +2,7 @@
 import type { MatchState } from '@/game/engine';
 import { rival } from '@/game/tournament';
 import { progressStore } from '@/lib/progress';
-import { t, teamName } from '@/lib/i18n';
+import { t, teamLabel } from '@/lib/i18n';
 import type { ShareCard } from './shareCard';
 
 function equipped() {
@@ -10,16 +10,16 @@ function equipped() {
   return { tiles: e?.tiles ?? 'ivory', table: e?.table ?? 'felt' } as const;
 }
 
-function scoreLine(match: MatchState): string {
+function scoreLine(match: MatchState, seatNames?: readonly string[] | null): string {
   const rivalId = match.tournament !== null ? rival(match.tournament).id : null;
-  return `${teamName(0, match.mode, rivalId)} ${match.scores[0]} · ${teamName(1, match.mode, rivalId)} ${match.scores[1]}`;
+  return `${teamLabel(0, match.mode, seatNames, rivalId)} ${match.scores[0]} · ${teamLabel(1, match.mode, seatNames, rivalId)} ${match.scores[1]}`;
 }
 
 /** Capicúa o zapatero: las fichas finales de la mesa, el marcador y el nombre del juego. */
-export function matchShareCard(kind: 'capicua' | 'zapatero', match: MatchState): ShareCard {
+export function matchShareCard(kind: 'capicua' | 'zapatero', match: MatchState, seatNames?: readonly string[] | null): ShareCard {
   return {
     title: t(kind === 'capicua' ? 'share.capicua' : 'share.zapatero'),
-    lines: [scoreLine(match)],
+    lines: [scoreLine(match, seatNames)],
     footer: t('app.title'),
     line: match.hand.line,
     origin: match.hand.origin,

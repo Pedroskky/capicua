@@ -51,6 +51,17 @@ export function rivalName(id: string): string {
   return t(`rival.${id}` as TranslationKey);
 }
 
+/** Nombre de un asiento con nombres online (lo que llega de la sala manda sobre el nombre fijo del asiento). */
+export function seatLabel(seat: number, mode: Mode, seatNames: readonly string[] | null | undefined, rivalId?: string | null): string {
+  return seatNames?.[seat] || playerName(seat, mode, rivalId);
+}
+
+/** Etiqueta de equipo con nombres online: en mano a mano, tú y el nombre real del rival (no el de la máquina). */
+export function teamLabel(team: 0 | 1, mode: Mode, seatNames: readonly string[] | null | undefined, rivalId?: string | null): string {
+  if (seatNames && mode === 'single') return team === 0 ? t('team.you') : seatNames[team] || t('online.defaultName');
+  return teamName(team, mode, rivalId);
+}
+
 export function levelName(level: 'beginner' | 'plaza' | 'veteran' | 'master', short = false): string {
   return t(`level.${level}${short ? 'Short' : ''}` as TranslationKey);
 }

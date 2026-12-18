@@ -72,7 +72,11 @@ export interface OnlineApi {
   dismissError(): void;
 }
 
-type BroadcastPayload = { t: 'ev'; idx: number; ev: LoggedEvent } | { t: 'req'; uid: string; move: Move | null } | { t: 'bye'; uid: string };
+type BroadcastPayload =
+  | { t: 'ev'; idx: number; ev: LoggedEvent }
+  | { t: 'req'; uid: string; move: Move | null }
+  | { t: 'nack'; uid: string }
+  | { t: 'bye'; uid: string };
 
 /** Los thenables de supabase-js no siempre son Promise: engullo sus fallos sin unhandled rejection. */
 function forget(p: PromiseLike<unknown>): void {
@@ -305,12 +309,26 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
         setNoticeKey('online.someoneLeft');
         return;
       }
+      if (payload.t === 'nack') {
+        // El anfitrión rechazó mi petición: soltar la espera y rearmar ya (no esperar los 8 s).
+        if (payload.uid === uidRef.current) {
+          clearReply();
+          void fullReload();
+        }
+        return;
+      }
       if (payload.t === 'req') {
         // Solo le importa al anfitrión: valida la petición y la aplica como propia.
         const current = roomRef.current;
         if (!current || current.hostUid !== uidRef.current || !matchRef.current) return;
         const seat = current.seats.find((s) => s.kind === 'human' && s.uid === payload.uid)?.seat;
-        if (seat === undefined || !acceptsRequest(matchRef.current, seat, payload.move)) return;
+        if (seat === undefined || !acceptsRequest(matchRef.current, seat, payload.move)) {
+          // Rechazo con aviso: el que pidió suelta la espera al momento y rearma desde la fila.
+          forget(
+            channelRef.current?.send({ type: 'broadcast', event: 'ev', payload: { t: 'nack', uid: payload.uid } }) ?? Promise.resolve(),
+          );
+          return;
+        }
         emitEvent({ t: 'move', move: payload.move });
         return;
       }
@@ -321,7 +339,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
       }
       // Un idx mayor (evento perdido del broadcast) lo trae la fila por postgres_changes enseguida.
     },
-    [applyEvent, emitEvent, fullReload],
+    [applyEvent, clearReply, emitEvent, fullReload],
   );
 
   const ingestLog = useCallback(
@@ -384,7 +402,9 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
       setRemoteCall(null);
       setPhase(info.status === 'waiting' ? 'waiting' : 'connecting');
       const channel = client.channel(`room:${info.id}`, {
-        config: { broadcast: { self: false }, presence: { key: uidRef.current } },
+        // ack: true hace que send() espere al servidor: si el canal está muerto se sabe al instante (y no
+        // a los 8 s del temporizador) y las peticiones no se pierden en silencio.
+        config: { broadcast: { self: false, ack: true }, presence: { key: uidRef.current } },
       });
       channel
         .on('broadcast', { event: 'ev' }, ({ payload }) => onBroadcast(payload as BroadcastPayload))
@@ -542,15 +562,34 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
       }
       // Cliente: pide la jugada al anfitrión y espera el eco.
       if (awaitingRef.current) return;
+      const channel = channelRef.current;
+      if (!channel) {
+        // Sin canal no viaja la petición: rearmar para reconectar enseguida.
+        void fullReload();
+        return;
+      }
       awaitingRef.current = true;
       setAwaitingReply(true);
-      forget(channelRef.current!.send({ type: 'broadcast', event: 'ev', payload: { t: 'req', uid: uidRef.current ?? '', move } }));
-      replyTimer.current = setTimeout(() => {
-        replyTimer.current = null;
-        awaitingRef.current = false;
-        setAwaitingReply(false);
-        fullReload();
-      }, ONLINE.moveReplyMs);
+      void (async () => {
+        try {
+          // Con ack: true, send avisa si el canal no entregó (socket muerto, app al fondo...).
+          const status = await channel.send({ type: 'broadcast', event: 'ev', payload: { t: 'req', uid: uidRef.current ?? '', move } });
+          if (status !== 'ok') throw new Error(`broadcast ${status}`);
+        } catch {
+          if (!awaitingRef.current) return; // el eco ya llegó por otro camino
+          awaitingRef.current = false;
+          setAwaitingReply(false);
+          void fullReload();
+          return;
+        }
+        if (!awaitingRef.current) return; // el eco llegó antes de armar el temporizador
+        replyTimer.current = setTimeout(() => {
+          replyTimer.current = null;
+          awaitingRef.current = false;
+          setAwaitingReply(false);
+          void fullReload();
+        }, ONLINE.moveReplyMs);
+      })();
     },
     [emitEvent, fullReload],
   );
@@ -728,6 +767,21 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
     }, FULL_ROOM_START_MS);
     return () => clearTimeout(timer);
   }, [isHost, phase, room, startMatch]);
+
+  // Vigilante del canal Realtime: puede morir en silencio (app al fondo, cambio de red) y entonces las
+  // peticiones y los ecos se pierden y la mesa se ve congelada con el botón como si fuera tu turno. Si
+  // el canal no está unido, se vuelve a entrar en la sala (la fila autoritativa rearma el estado).
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = setInterval(() => {
+      const current = roomRef.current;
+      if (!current) return;
+      const channel = channelRef.current;
+      if (channel && (channel.state === 'joined' || channel.state === 'joining')) return;
+      enterRoom(current);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [enabled, enterRoom]);
 
   useEffect(() => () => clearChannel(), [clearChannel]);
 
