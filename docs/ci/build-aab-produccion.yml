@@ -1,0 +1,93 @@
+# PLANTILLA: pega TODO este contenido en .github/workflows/build-aab-produccion.yml
+# (reemplaza el archivo existente) y luego ejecuta el workflow "Compilar AAB de produccion".
+# El AAB ya no se sube como artifact (cuota agotada); queda publicado en Releases
+# como capicua-produccion.aab. Se sube a Google Play Console igual que siempre.
+name: Compilar AAB de produccion
+
+on:
+  workflow_dispatch: ~
+
+permissions:
+  contents: write
+
+jobs:
+  aab-produccion:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - run: npm ci
+
+      # Los valores van como CÓDIGO en lib/online-build-config.ts, escritos LITERALES aquí
+      # (la anon key es la clave pública de la app; los datos los protege el RLS de Supabase).
+      - name: Generar configuración del online
+        run: |
+          URL="https://bmjcnjojwhysyjocfnhn.supabase.co"
+          KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJtamNuam9qd2h5c3lqb2NmbmhuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTczMzQzMTQsImV4cCI6MjExMjkxMDMxNH0.oUbn792NWRB5DXM9YSuluhEIwMZalv2UkWz4PiL6_1I"
+          if [ "${#KEY}" -lt 100 ]; then
+            echo "CLAVE DEMASIADO CORTA: algo rompió la línea KEY= de este paso"
+            exit 1
+          fi
+          printf '// Generado por GitHub Actions durante este build. No editar a mano.\n' > lib/online-build-config.ts
+          printf "export const BUILD_SUPABASE_URL = '%s';\n" "$URL" >> lib/online-build-config.ts
+          printf "export const BUILD_SUPABASE_ANON_KEY = '%s';\n" "$KEY" >> lib/online-build-config.ts
+          echo "Config generada: URL=${#URL} chars, KEY=${#KEY} chars"
+
+      - run: npx expo prebuild --platform android --no-install
+
+      - name: Decodificar keystore desde Secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: echo "$KEYSTORE_BASE64" | base64 -d > capicua-upload.keystore
+
+      - name: Compilar y firmar AAB
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew bundleRelease \
+            -Pandroid.injected.signing.store.file=$GITHUB_WORKSPACE/capicua-upload.keystore \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+
+      - name: Verificar online incrustado
+        run: |
+          BUNDLE=$(find android/app/build \( -name "*.hbc" -o -name "index.android.bundle" \) -type f | head -1)
+          echo "Bundle: $BUNDLE"
+          URL_OK="NO"
+          KEY_OK="NO"
+          if [ -n "$BUNDLE" ] && grep -qa "bmjcnjojwhysyjocfnhn" "$BUNDLE"; then URL_OK="SI"; fi
+          if [ -n "$BUNDLE" ] && grep -qa "oUbn792NWRB5DXM9YSuluhEIwMZalv2UkWz4" "$BUNDLE"; then KEY_OK="SI"; fi
+          echo "URL_INCORPORADA=$URL_OK"
+          echo "KEY_INCORPORADA=$KEY_OK"
+
+      - name: Publicar AAB en GitHub Release (sin cuota de artifacts)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="aab-v${{ github.run_number }}"
+          AAB=android/app/build/outputs/bundle/release/app-release.aab
+          cp "$AAB" capicua-produccion.aab
+          gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh release create "$TAG" capicua-produccion.aab \
+            --title "AAB produccion - run ${{ github.run_number }}" \
+            --notes "Descarga capicua-produccion.aab y subelo a Google Play Console como siempre." \
+            --target "${{ github.sha }}"
+          echo "=== RELEASE LISTO ==="
+          gh release view "$TAG" --json url -q .url
