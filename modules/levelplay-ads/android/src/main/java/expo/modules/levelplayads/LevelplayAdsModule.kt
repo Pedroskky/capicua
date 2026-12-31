@@ -36,7 +36,7 @@ class LevelplayAdsModule : Module() {
   private val rewardeds = mutableMapOf<String, LevelPlayRewardedAd>()
   private var initialized = false
 
-  // Diagnóstico (Ajustes → Desarrollo → «Diagnóstico de anuncios»).
+  // Diagnóstico (Ajustes → Desarrollo → «Diagnóstico de anuncios»). 
   // Los campos van con los mismos nombres que en Start.io (manifestAppId/initAppId) porque el panel
   // de diagnóstico es el mismo: con LevelPlay contienen el App Key del juego.
   private var initAppKey: String? = null
@@ -62,9 +62,11 @@ class LevelplayAdsModule : Module() {
     fun isAppKeyShape(value: String?): Boolean = value != null && Regex("^[0-9a-fA-F]{8,10}$").matches(value)
 
     // Consentimiento de anuncios personalizados (GDPR). Se llama antes de init y cada vez que cambie.
-    Function("setConsent") { personalized: Boolean ->
+    // Asíncrono y en MAIN (paridad con Templo Salvaje): el SDK de anuncios no debe tocar nada en el
+    // hilo de JavaScript.
+    AsyncFunction("setConsent") { personalized: Boolean ->
       LevelPlayPrivacySettings.setGDPRConsent(personalized)
-    }
+    }.runOnQueue(Queues.MAIN)
 
     AsyncFunction("init") { appKey: String, testMode: Boolean, promise: Promise ->
       if (initialized) {
@@ -85,6 +87,9 @@ class LevelplayAdsModule : Module() {
       }
       if (manifestKey != null && manifestKey != key) initError = "App Key distinto del manifiesto ($manifestKey)"
       try {
+        // Modo test de los adaptadores (paridad con Templo Salvaje): sin esto, los APK de prueba
+        // pedían anuncios reales aunque USE_TEST_ADS estuviera activo.
+        LevelPlay.setAdaptersDebug(testMode)
         val request = LevelPlayInitRequest.Builder(key).build()
         LevelPlay.init(context, request, object : LevelPlayInitListener {
           override fun onInitSuccess(configuration: LevelPlayConfiguration) {

@@ -15,7 +15,7 @@ type LevelplayAdsEvents = {
 };
 
 interface LevelplayAdsNative {
-  setConsent(personalized: boolean): void;
+  setConsent(personalized: boolean): Promise<void>;
   init(appKey: string, testMode: boolean): Promise<boolean>;
   load(key: string, rewarded: boolean, adUnitId: string): Promise<void>;
   isReady(key: string): boolean;
@@ -64,10 +64,12 @@ export function isLevelplayAvailable(): boolean {
   return native !== null;
 }
 
-/** GDPR: anuncios personalizados sí/no. Llamar antes de initLevelplay y cada vez que cambie. */
+/** GDPR: anuncios personalizados sí/no. Llamar antes de initLevelplay y cada vez que cambie.
+ *  En el módulo nativo es asíncrono y corre en la cola MAIN (paridad con Templo Salvaje): nunca
+ *  se ejecuta código del SDK de anuncios en el hilo de JavaScript. */
 export function setConsent(personalized: boolean): void {
   try {
-    native?.setConsent(personalized);
+    void native?.setConsent(personalized)?.catch(() => undefined);
   } catch {
     // Sin anuncios.
   }
