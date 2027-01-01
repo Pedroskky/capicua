@@ -1,0 +1,1 @@
+  return public.quick_match(p_name, 'partners', p_pair_style, p_rules, p_ai_level);
