@@ -275,7 +275,7 @@ returns jsonb
 language plpgsql security definer set search_path = public
 as $$
 begin
-  return public.quick_match(p_name, 'partners', p_pair_style, p_name, p_rules, p_ai_level);
+  return public.quick_match(p_name, 'partners', p_pair_style, p_rules, p_ai_level);
 end;
 $$;
 
