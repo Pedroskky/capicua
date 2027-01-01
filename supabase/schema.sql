@@ -275,7 +275,7 @@ returns jsonb
 language plpgsql security definer set search_path = public
 as $$
 begin
-  return public.quick_match(p_name, 'partners', p_pair_style, p_rules, p_ai_level);
+  return public.quick_match(p_name, 'partners', p_pair_style, p_name, p_rules, p_ai_level);
 end;
 $$;
 
@@ -408,7 +408,13 @@ begin
   if r.host_uid = auth.uid() then
     return to_jsonb(r);
   end if;
-  if r.host_seen > now() - interval '30 seconds' then
+  -- Anfitrión con latido reciente… salvo que la mesa EN JUEGO lleve quieta demasiado tiempo. En Android,
+  -- la app al fondo pausa los temporizadores (ni latido ni jugadas) mientras el socket Realtime sigue
+  -- abierto y presence lo muestra conectado: ahí el cliente ya no espera y se permite el relevo para que
+  -- la mesa no se congele. Con anfitrión sano, el latido (15 s) y las jugadas mantienen updated_at fresco
+  -- y el relevo sigue bloqueado.
+  if r.host_seen > now() - interval '30 seconds'
+     and not (r.status = 'playing' and r.updated_at < now() - interval '40 seconds') then
     raise exception 'host alive';
   end if;
   update public.rooms
