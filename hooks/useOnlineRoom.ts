@@ -171,6 +171,8 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
   const awaitingRef = useRef(false);
   const replyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hostGoneSince = useRef<number | null>(null);
+  /** Fecha del último evento aplicado o recarga de la fila: con ella se detecta una mesa atascada. */
+  const lastEventAt = useRef<number>(Date.now());
 
   uidRef.current = uid;
 
@@ -194,6 +196,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
     matchRef.current = null;
     appliedRef.current = 0;
     hostGoneSince.current = null;
+    lastEventAt.current = Date.now();
     setRoom(null);
     setMatch(null);
     setConnectedUids([]);
@@ -217,6 +220,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
       const events = parseEvents(row?.events);
       matchRef.current = info.status === 'waiting' ? null : rebuildMatch(events);
       appliedRef.current = events.length;
+      lastEventAt.current = Date.now();
       clearReply();
       setMatch(matchRef.current);
       setPhase(info.status === 'waiting' || !matchRef.current ? 'waiting' : 'playing');
@@ -264,6 +268,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
             hostGoneSince.current = null;
           }
         }
+        lastEventAt.current = Date.now();
         return true;
       } catch {
         return false;
@@ -395,6 +400,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
       matchRef.current = null;
       appliedRef.current = 0;
       hostGoneSince.current = null;
+      lastEventAt.current = Date.now();
       setRoom(info);
       setMatch(null);
       setErrorKey(null);
@@ -702,6 +708,23 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
     }, 3000);
     return () => clearInterval(timer);
   }, [client, connectedUids, enabled, fullReload, isHost, phase, room]);
+
+  // Mesa atascada aunque presence diga que el anfitrión está: en Android, la app al fondo pausa los
+  // temporizadores (latido, IA, paso por AFK, apertura de mano) y la mesa se congela con el socket aún
+  // abierto, así que el vigilante de arriba nunca reclama. Si no llega NINGÚN evento en stuckTurnMs,
+  // este cliente toma el mando (claim_host lo acepta cuando la fila en juego lleva quieta); al quedar
+  // como anfitrión, su IA, su auto-paso y su apertura de mano desbloquean la mesa para todos.
+  useEffect(() => {
+    if (!enabled || phase !== 'playing' || isHost) return;
+    const timer = setInterval(() => {
+      const current = roomRef.current;
+      if (!current || current.status !== 'playing' || !matchRef.current) return;
+      if (Date.now() - lastEventAt.current < ONLINE.stuckTurnMs) return;
+      lastEventAt.current = Date.now(); // no insistir cada 5 s si la RPC falla
+      if (client) client.rpc('claim_host', { p_room_id: current.id }).then(() => fullReload(), () => undefined);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [client, enabled, fullReload, isHost, phase]);
 
   // Latido del anfitrión (para que la sala no parezca muerta).
   useEffect(() => {
