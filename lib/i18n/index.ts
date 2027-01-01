@@ -58,7 +58,11 @@ export function seatLabel(seat: number, mode: Mode, seatNames: readonly string[]
 
 /** Etiqueta de equipo con nombres online: en mano a mano, tú y el nombre real del rival (no el de la máquina). */
 export function teamLabel(team: 0 | 1, mode: Mode, seatNames: readonly string[] | null | undefined, rivalId?: string | null): string {
-  if (seatNames && mode === 'single') return team === 0 ? t('team.you') : seatNames[team] || t('online.defaultName');
+  // Mano a mano online: cada lado del marcador muestra el nombre real de su asiento (el tuyo sale «Tú/You»
+  // por seatNames), sin importar si entraste como anfitrión o como invitado. Antes el lado izquierdo decía
+  // siempre «You»: si entrabas de invitado (asiento 1) el marcador quedaba «You 0 · You 0» y con las
+  // puntuaciones cruzadas.
+  if (seatNames && mode === 'single') return seatNames[team] || (team === 0 ? t('team.you') : t('online.defaultName'));
   return teamName(team, mode, rivalId);
 }
 

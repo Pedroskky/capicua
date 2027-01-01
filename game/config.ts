@@ -151,7 +151,7 @@ export const SOUND_VOLUME = {
   music: 0.32,
 } as const;
 
-// --- Fase 3: monedas, tienda, torneo, retos, racha, ELO y logros ---------------------------------------------
+// --- Fase 3: monedas, tienda, torneo, retos, racha, ELO y logros --------------------------------------------
 
 /** Monedas que se ganan jugando contra la máquina (Dos en el teléfono no da monedas). */
 export const ECONOMY = {
@@ -315,6 +315,9 @@ export const ONLINE = {
   remotePassMs: 12000,
   /** Humano remoto AFK con jugadas posibles: el anfitrión juega por él (como la máquina, para que la mesa no muera). */
   remotePlayMs: 30000,
+  /** Mesa quieta tanto tiempo sin llegar NINGÚN evento (anfitrión al fondo: Android pausa sus temporizadores
+   *  aunque presence lo muestre conectado): el siguiente humano conectado toma el mando para desatascarla. */
+  stuckTurnMs: 45000,
   /** Eventos que puede mandar un cliente por segundo (el Realtime cobra por evento). */
   eventsPerSecond: 15,
 } as const;
