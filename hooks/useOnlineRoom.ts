@@ -74,8 +74,8 @@ export interface OnlineApi {
 
 type BroadcastPayload =
   | { t: 'ev'; idx: number; ev: LoggedEvent }
-  | { t: 'req'; uid: string; move: Move | null }
-  | { t: 'nack'; uid: string }
+  | { t: 'req'; uid: string; idx?: number; move: Move | null }
+  | { t: 'nack'; uid: string; idx?: number }
   | { t: 'bye'; uid: string };
 
 /** Los thenables de supabase-js no siempre son Promise: engullo sus fallos sin unhandled rejection. */
@@ -169,6 +169,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
   const channelRef = useRef<RealtimeChannel | null>(null);
   const uidRef = useRef(uid);
   const awaitingRef = useRef(false);
+  const replySeq = useRef(0);
   const replyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hostGoneSince = useRef<number | null>(null);
   /** Fecha del último evento aplicado o recarga de la fila: con ella se detecta una mesa atascada. */
@@ -183,6 +184,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
   }, [client]);
 
   const clearReply = useCallback(() => {
+    replySeq.current++;
     if (replyTimer.current) clearTimeout(replyTimer.current);
     replyTimer.current = null;
     awaitingRef.current = false;
@@ -210,18 +212,22 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
     const current = roomRef.current;
     if (!current || !client) return;
     try {
+      const source = channelRef.current;
+      const request = replySeq.current;
       const { data, error } = await client.from('rooms').select('*').eq('id', current.id).maybeSingle();
       if (error || !data) return;
       const row = (data ?? null) as RoomRow | null;
       const info = row ? normalizeRoom(row) : null;
-      if (!info) return;
+      if (!info || source !== channelRef.current || info.id !== roomRef.current?.id ||
+          info.version < appliedRef.current || parseEvents(row?.events).length !== info.version) return;
       roomRef.current = info;
       setRoom(info);
       const events = parseEvents(row?.events);
       matchRef.current = info.status === 'waiting' ? null : rebuildMatch(events);
+      const before = appliedRef.current;
       appliedRef.current = events.length;
       lastEventAt.current = Date.now();
-      clearReply();
+      if (request === replySeq.current || events.length > before) clearReply();
       setMatch(matchRef.current);
       setPhase(info.status === 'waiting' || !matchRef.current ? 'waiting' : 'playing');
     } catch {
@@ -277,31 +283,49 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
     [clearReply],
   );
 
-  /** El anfitrión aplica un evento, lo guarda en el log (`append_event`) y lo retransmite. */
+  // Un solo envío por posición del log. Postgres puede confirmar antes que la RPC.
+  const writing = useRef<{ channel: RealtimeChannel; index: number } | null>(null);
   const emitEvent = useCallback(
     async (ev: LoggedEvent): Promise<boolean> => {
       const current = roomRef.current;
-      if (!current || !client) return false;
-      const expected = current.version;
-      const idx = expected;
-      if (!applyEvent(ev, idx)) {
-        fullReload();
+      const channel = channelRef.current;
+      if (!current || !channel || !client || current.hostUid !== uidRef.current) return false;
+      const idx = appliedRef.current;
+      if (writing.current?.channel === channel && writing.current.index === idx) return false;
+      if (idx !== current.version) {
+        void fullReload();
         return false;
       }
-      appliedRef.current = idx + 1;
+      const ticket = { channel, index: idx };
+      writing.current = ticket;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 15000);
       try {
-        const { data, error } = await client.rpc('append_event', { p_room_id: current.id, p_entry: ev, p_expected_version: expected });
-        if (error || typeof data !== 'number') {
+        const { data, error } = await client.rpc('append_event', {
+          p_room_id: current.id, p_entry: ev, p_expected_version: idx,
+        }).abortSignal(controller.signal);
+        if (channelRef.current !== channel || roomRef.current?.id !== current.id) return false;
+        if (error || data !== idx + 1) {
           await fullReload();
           return false;
         }
-        roomRef.current = { ...current, version: data };
-        setRoom(roomRef.current);
-        forget(channelRef.current!.send({ type: 'broadcast', event: 'ev', payload: { t: 'ev', idx: data - 1, ev } }));
+        if (appliedRef.current === idx) {
+          if (!applyEvent(ev, idx)) {
+            await fullReload();
+            return false;
+          }
+          appliedRef.current = data;
+          roomRef.current = { ...roomRef.current, version: data };
+          setRoom(roomRef.current);
+        }
+        forget(channel.send({ type: 'broadcast', event: 'ev', payload: { t: 'ev', idx, ev } }));
         return true;
       } catch {
-        fullReload();
+        if (channelRef.current === channel) void fullReload();
         return false;
+      } finally {
+        clearTimeout(timeout);
+        if (writing.current === ticket) writing.current = null;
       }
     },
     [applyEvent, client, fullReload],
@@ -316,7 +340,7 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
       }
       if (payload.t === 'nack') {
         // El anfitrión rechazó mi petición: soltar la espera y rearmar ya (no esperar los 8 s).
-        if (payload.uid === uidRef.current) {
+        if (payload.uid === uidRef.current && (payload.idx === undefined || payload.idx === appliedRef.current)) {
           clearReply();
           void fullReload();
         }
@@ -327,10 +351,10 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
         const current = roomRef.current;
         if (!current || current.hostUid !== uidRef.current || !matchRef.current) return;
         const seat = current.seats.find((s) => s.kind === 'human' && s.uid === payload.uid)?.seat;
-        if (seat === undefined || !acceptsRequest(matchRef.current, seat, payload.move)) {
+        if ((payload.idx !== undefined && payload.idx !== appliedRef.current) || seat === undefined || !acceptsRequest(matchRef.current, seat, payload.move)) {
           // Rechazo con aviso: el que pidió suelta la espera al momento y rearma desde la fila.
           forget(
-            channelRef.current?.send({ type: 'broadcast', event: 'ev', payload: { t: 'nack', uid: payload.uid } }) ?? Promise.resolve(),
+            channelRef.current?.send({ type: 'broadcast', event: 'ev', payload: { t: 'nack', uid: payload.uid, idx: payload.idx } }) ?? Promise.resolve(),
           );
           return;
         }
@@ -340,9 +364,12 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
       const idx = payload.idx;
       if (idx === appliedRef.current) {
         if (!applyEvent(payload.ev, idx)) fullReload();
-        else appliedRef.current = idx + 1;
-      }
-      // Un idx mayor (evento perdido del broadcast) lo trae la fila por postgres_changes enseguida.
+        else {
+          appliedRef.current = idx + 1;
+          roomRef.current = { ...roomRef.current, version: idx + 1 };
+          setRoom(roomRef.current);
+        }
+      } else if (idx > appliedRef.current) void fullReload();
     },
     [applyEvent, clearReply, emitEvent, fullReload],
   );
@@ -413,11 +440,15 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
         config: { broadcast: { self: false, ack: true }, presence: { key: uidRef.current } },
       });
       channel
-        .on('broadcast', { event: 'ev' }, ({ payload }) => onBroadcast(payload as BroadcastPayload))
+        .on('broadcast', { event: 'ev' }, ({ payload }) => { if (channelRef.current === channel) onBroadcast(payload as BroadcastPayload); })
         .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'rooms', filter: `id=eq.${info.id}` }, (change) => {
           const row = rowOf(change as unknown);
           const next = row ? normalizeRoom(row) : null;
-          if (!next || !row) return;
+          if (!next || !row || channelRef.current !== channel || next.version < appliedRef.current) return;
+          if (parseEvents(row.events).length !== next.version) {
+            void fullReload();
+            return;
+          }
           roomRef.current = next;
           setRoom(next);
           ingestLog(parseEvents(row.events));
@@ -574,30 +605,27 @@ export function useOnlineRoom(uid: string | null): OnlineApi {
         void fullReload();
         return;
       }
+      const request = ++replySeq.current;
+      const idx = appliedRef.current;
       awaitingRef.current = true;
       setAwaitingReply(true);
+      const recover = () => {
+        if (request !== replySeq.current || channel !== channelRef.current) return;
+        clearReply();
+        void fullReload();
+      };
+      // Armar el temporizador antes del envío, incluso si el ACK nunca llega.
+      replyTimer.current = setTimeout(recover, ONLINE.moveReplyMs);
       void (async () => {
         try {
-          // Con ack: true, send avisa si el canal no entregó (socket muerto, app al fondo...).
-          const status = await channel.send({ type: 'broadcast', event: 'ev', payload: { t: 'req', uid: uidRef.current ?? '', move } });
-          if (status !== 'ok') throw new Error(`broadcast ${status}`);
+          const status = await channel.send({ type: 'broadcast', event: 'ev', payload: { t: 'req', uid: uidRef.current ?? '', idx, move } });
+          if (status !== 'ok') recover();
         } catch {
-          if (!awaitingRef.current) return; // el eco ya llegó por otro camino
-          awaitingRef.current = false;
-          setAwaitingReply(false);
-          void fullReload();
-          return;
+          recover();
         }
-        if (!awaitingRef.current) return; // el eco llegó antes de armar el temporizador
-        replyTimer.current = setTimeout(() => {
-          replyTimer.current = null;
-          awaitingRef.current = false;
-          setAwaitingReply(false);
-          void fullReload();
-        }, ONLINE.moveReplyMs);
       })();
     },
-    [emitEvent, fullReload],
+    [clearReply, emitEvent, fullReload],
   );
 
   const sendNextHand = useCallback(() => {
