@@ -1,12 +1,12 @@
 {
   "expo": {
-    "name": "Capicúa",
+    "name": "Capicúa Pruebas",
     "slug": "capicua",
     "owner": "pedroskky2626s-team",
     "version": "1.4.2",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "capicua",
+    "scheme": "capicuaqa",
     "userInterfaceStyle": "dark",
     "backgroundColor": "#0B2418",
     "ios": {
@@ -14,7 +14,7 @@
       "bundleIdentifier": "com.pedroskky.capicua"
     },
     "android": {
-      "package": "com.pedroskky.capicua",
+      "package": "com.pedroskky.capicua.qa",
       "versionCode": 108,
       "blockedPermissions": [
         "android.permission.CAMERA",
@@ -73,10 +73,6 @@
       "eas": {
         "projectId": "ae7ab5ca-35fc-4851-988d-82f817673387"
       }
-    },
-    "locales": {
-      "es": "./locales/es.json",
-      "en": "./locales/en.json"
     }
   }
 }
